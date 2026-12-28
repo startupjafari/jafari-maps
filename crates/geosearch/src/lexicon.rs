@@ -82,12 +82,13 @@ categories! {
     84, "Автожуу", "Автомойка", "Car wash", "мойка|автокөлік жуу|көлік жуу", [], ["amenity=car_wash"], [];
     90, "Аялдама", "Остановка", "Bus stop", "остановки|автобусная остановка|аялдамалар", [BUS_STOP], [], [];
     91, "Автовокзал", "Автовокзал", "Bus station", "автостанция|автобекет|автовокзалы", [BUS_STATION], [], [];
-    92, "Теміржол вокзалы", "Железнодорожный вокзал", "Train station", "вокзал|жд вокзал|ж д вокзал|станция|railway station|вокзалы|темір жол вокзалы", [TRAIN_STATION], [], [];
+    92, "Теміржол вокзалы", "Железнодорожный вокзал", "Train station", "вокзал|жд вокзал|ж д вокзал|станция|railway station|вокзалы|темір жол вокзалы|駅|站|역", [TRAIN_STATION], [], [];
     93, "Метро", "Метро", "Subway", "станция метро|метро бекеті|metro|metro station|subway station", [SUBWAY_STATION], [], [];
     94, "Әуежай", "Аэропорт", "Airport", "аэропорты|әуежайлар|ауежай|airports", [AIRPORT], [], [];
     100, "Дәретхана", "Туалет", "Toilets", "туалеты|wc|toilet|restroom|әжетхана", [TOILETS], [], [];
     101, "Ауыз су", "Питьевая вода", "Drinking water", "вода|су|water", [DRINKING_WATER], [], [];
     102, "Кемпинг", "Кемпинг", "Camping", "база отдыха|демалыс базасы|camp|campsite", [CAMP], [], [];
+    103, "Қону орны", "Место посадки", "Landing site", "қону орындары|места посадок|landing sites", [LANDING_SITE], [], [];
 }
 
 /// Former names of renamed towns that people still use and that the source

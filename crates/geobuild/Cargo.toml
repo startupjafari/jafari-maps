@@ -10,15 +10,18 @@ publish.workspace = true
 
 [dependencies]
 geocore.workspace = true
+crc32fast.workspace = true
 geoformat.workspace = true
 geosource.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 memmap2.workspace = true
 tempfile.workspace = true
+zstd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 blake3.workspace = true
+md-5.workspace = true
 
 [lints]
 workspace = true

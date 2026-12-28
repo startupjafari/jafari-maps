@@ -28,10 +28,17 @@ PBF ──► geobuild ──► features.jgf ──► geobuild (тайлы) �
 | `crates/geoformat` | контейнер `.jgf`, кодеки объектов и тайлов |
 | `crates/geosource` | загрузка источников, лицензии, чтение PBF |
 | `crates/geobuild` | OSM → `features.jgf` → `tiles.jgf` |
+| `crates/geofusion` | слияние OSM с другими источниками, см. [GEOFUSION.md](GEOFUSION.md) |
+| `crates/hexgrid` | шестиугольники с индексами H3, своя реализация, см. [ANALYTICS.md](ANALYTICS.md) |
+| `crates/mappackage` | пакеты карт, см. [PACKAGES.md](PACKAGES.md) |
+| `crates/dataengine` | внешние источники данных, см. [DATA_ENGINE.md](DATA_ENGINE.md) |
+| `crates/datahub` | подготовка пакетов для закрытых сетей, см. [DATA_HUB.md](DATA_HUB.md) |
 | `crates/routing` | граф дорог, маршруты, манёвры |
 | `crates/geosearch` | индекс, поиск, геокодирование |
 | `crates/mapengine` | движок отображения (wgpu), без привязки к платформе |
 | `crates/mapengine-wasm`, `packages/maps-sdk` | браузерная сборка и TypeScript SDK `@jafari/maps` |
+| `crates/planet` | карты других тел: каталог источников, пересчёт проекций, слои, миссии, см. [MOON.md](MOON.md) |
+| `crates/tilepack` | PMTiles, MBTiles, COG и 3D Tiles для обмена с другими программами |
 | `crates/maps-server` | HTTP API, доступ, аудит, раздача Web |
 | `crates/jmaps` | командная строка: загрузка, сборка, проверка, сервер |
 | `apps/web` | Jafari Maps Web |
@@ -108,8 +115,9 @@ impl SearchIndex { pub fn open(&Path) -> Result<Self>; pub fn search(&self, &Sea
 { "id": "w123", "class": "cafe", "name": "…", "address": "ул. Абая 10, Алматы", "position": [76.9, 43.2],
   "bbox": [w, s, e, n] /* или null */, "distance": 120.5 /* или null */, "score": 0.93 }
 // RouteRequest
-{ "profile": "car | foot | bicycle", "points": [[lon,lat], …] /* 2..25 */, "alternatives": 2, "lang": "ru",
-  "avoid": ["motorway","unpaved","ferry"], "depart_bearing": null }
+{ "profile": "car | foot | bicycle | truck", "points": [[lon,lat], …] /* 2..25 */, "alternatives": 2, "lang": "ru",
+  "avoid": ["motorway","unpaved","ferry"], "depart_bearing": null,
+  "vehicle": null /* только truck, см. P0_PLATFORM.md */ }
 // RouteResponse
 { "routes": [{ "distance": 1234.5, "duration": 321.0, "geometry": [[lon,lat], …], "bbox": [w,s,e,n],
    "legs": [{ "distance":…, "duration":…, "steps": [{ "maneuver": "depart|arrive|turn|continue|roundabout|merge|ramp|uturn",
@@ -162,6 +170,10 @@ interface JafariMap {
 ```
 
 Zoom — вещественный 0..22, тайл 512 CSS-пикселей на своём масштабе; данные выше `max_zoom` растягиваются.
+
+## Открытые данные
+
+Каталог слоёв, источники и пакеты слоёв — [P1_OPEN_DATA.md](P1_OPEN_DATA.md).
 
 ## Рельеф
 

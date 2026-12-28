@@ -1,0 +1,46 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "aishub-ships"
+readiness = "needs_key"
+group = "live"
+theme = "ships"
+color = "#2dd4bf"
+icon = "ship"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+# Asked only while somebody has the ships on the map, the whole world at once.
+live = "ships"
+
+[names]
+kk = "Кемелер, бүкіл әлем (AISHub)"
+ru = "Корабли, весь мир (AISHub)"
+en = "Ships, the whole world (AISHub)"
+
+[about]
+kk = "Дүние жүзіндегі жағалау қабылдағыштары естіген кемелер: қауымдастық мүшелері өз AIS қабылдағыштарының деректерімен алмасады. Ашық мұхитта кемелер көрінбейді. Орындары минутына бір реттен жиі сұралмайды және сақталмайды."
+ru = "Суда, которые слышат приёмники на берегах всего мира: участники сообщества обмениваются данными своих приёмников AIS. Вдали от берегов судов не видно. Места запрашиваются не чаще раза в минуту и не сохраняются."
+en = "Ships heard by receivers on the coasts of the whole world: members of the community exchange data of their own AIS receivers. Far from the coasts ships are not seen. Places are asked for once a minute at most and are not kept."
+
+[reason]
+kk = "AISHub кілті қажет. Оны өз AIS қабылдағышының деректерін бөлісетіндер тегін алады: https://www.aishub.net/join-us. Кілт тек оның иесіне арналған."
+ru = "Нужен ключ AISHub. Его бесплатно получает тот, кто делится данными своего приёмника AIS: https://www.aishub.net/join-us. Ключ — только для своего владельца."
+en = "Needs a key of AISHub. It is free for those who share data of their own AIS receiver: https://www.aishub.net/join-us. The key is only for its owner."
+
+[license]
+id = "LicenseRef-AISHub"
+attribution = "Data: AISHub contributors"
+url = "https://www.aishub.net/terms"
+# To show ships and to count them is allowed, to pass the places on is not.
+store = true
+redistribute = false
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://data.aishub.net/ws.php?username={key}&format=1&output=json&compress=2&interval=30"]
+max_bytes = 60_000_000
+
+[schedule]
+every = "2m"
+fresh_for = "30m"
+at_least = "1m"

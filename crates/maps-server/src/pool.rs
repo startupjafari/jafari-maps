@@ -4,6 +4,7 @@
 
 use crate::error::{ApiError, ApiResult};
 use axum::http::StatusCode;
+use routing::Cancel;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -37,15 +38,34 @@ impl Pool {
 
     /// Runs `f` on the pool. After the deadline the client gets an answer; a
     /// job still waiting in the queue is then dropped, one that already runs
-    /// finishes in its thread (it cannot be interrupted).
+    /// finishes in its thread.
     pub async fn run<T: Send + 'static>(
         &self,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> ApiResult<T> {
+        self.run_with(|_| f()).await
+    }
+
+    /// [`Pool::run`] for work that looks at a [`Cancel`]: it is told to stop
+    /// at the deadline and when the client has gone, so that the thread is
+    /// free for others.
+    pub async fn run_with<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Cancel) -> T + Send + 'static,
+    ) -> ApiResult<T> {
+        // The connection drops this future when the client leaves.
+        struct Stop(Cancel);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.cancel();
+            }
+        }
+        let stop = Stop(Cancel::after(self.timeout));
+        let cancel = stop.0.clone();
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move || {
             if !tx.is_closed() {
-                let _ = tx.send(f());
+                let _ = tx.send(f(&cancel));
             }
         });
         self.queue.try_send(job).map_err(|e| match e {
@@ -86,13 +106,35 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn work_stops_when_nobody_waits() {
+        let pool = Pool::new("t", 1, 1, Duration::from_millis(100)).unwrap();
+        let until_told = |c: &Cancel| {
+            while !c.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        // Told at the deadline, the work may answer before the timer does.
+        if let Err(e) = pool.run_with(until_told).await {
+            assert_eq!(e.code, "timeout");
+        }
+        assert_eq!(pool.run(|| 1).await.unwrap(), 1);
+        // The caller is dropped long before the deadline.
+        let pool = Pool::new("t", 1, 1, Duration::from_secs(600)).unwrap();
+        let left = tokio::time::timeout(Duration::from_millis(50), pool.run_with(until_told));
+        assert!(left.await.is_err());
+        assert_eq!(pool.run(|| 2).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
     async fn refuses_when_full_and_survives_panics() {
-        let pool = Arc::new(Pool::new("t", 1, 1, Duration::from_millis(200)).unwrap());
+        // Not about time: a busy machine may need long for a panic.
+        let pool = Pool::new("t", 1, 1, Duration::from_secs(60)).unwrap();
         assert_eq!(pool.run(|| 7).await.unwrap(), 7);
         let e = pool.run(|| -> u8 { panic!("expected by the test") }).await;
         assert_eq!(e.unwrap_err().code, "internal");
         assert_eq!(pool.run(|| 8).await.unwrap(), 8);
 
+        let pool = Arc::new(Pool::new("t", 1, 1, Duration::from_millis(200)).unwrap());
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let (started_tx, started) = oneshot::channel();
         let p = pool.clone();

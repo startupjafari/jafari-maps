@@ -1,0 +1,86 @@
+/* Themes of the map: a column of small pictures of it beside the button */
+.flyout__anchor {
+  display: block;
+}
+.flyout {
+  position: absolute;
+  right: calc(100% + 8px);
+  bottom: 0;
+  display: grid;
+  gap: 6px;
+  width: 208px;
+  max-height: calc(100dvh - 150px);
+  padding: 6px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-lg);
+  animation: flyout-in var(--jf-duration-fast, 120ms) var(--jf-ease-standard);
+}
+@keyframes flyout-in {
+  from {
+    opacity: 0;
+    translate: 8px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flyout {
+    animation: none;
+  }
+}
+.flyout > p {
+  padding: 2px 6px 4px;
+}
+.styles {
+  display: grid;
+  gap: 2px;
+}
+.style {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--jf-radius-lg);
+  font-size: var(--jm-text-small);
+  font-weight: 550;
+  text-align: left;
+}
+.style > :is(img, i) {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 60px;
+  height: 40px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-md);
+  object-fit: cover;
+}
+.style > span {
+  flex: 1;
+  min-width: 0;
+}
+.style:hover:not(:disabled) {
+  background: var(--jf-surface-hover);
+}
+.style[aria-checked='true'] {
+  background: var(--jf-accent-soft);
+  color: var(--jf-brand-soft-text);
+}
+.style[aria-checked='true'] > :is(img, i) {
+  border-color: var(--jf-brand);
+}
+.style:focus-visible {
+  outline-offset: -2px;
+}
+.style:disabled {
+  color: var(--jf-text-secondary);
+  cursor: default;
+}
+.style:disabled > img {
+  filter: grayscale(1);
+  opacity: 0.4;
+}

@@ -1,8 +1,13 @@
 //! From a PBF file to the road network in memory.
 
 use crate::cost;
-use crate::format::{Seg, node};
+use crate::cut;
+use crate::format::{Seg, flag, node};
+use crate::gates;
+use crate::heights::{self, TerrainStats};
 use crate::tags::{self, WayAttr};
+use crate::truck;
+use crate::vehicle::Limits;
 use geocore::{Coord, geodesy, hilbert, varint};
 use geosource::pbf::{MemberKind, PbfError, PbfFile, Tags, Want};
 use rayon::prelude::*;
@@ -17,20 +22,48 @@ pub struct Network {
     pub adj_index: Vec<u32>,
     pub adj: Vec<u32>,
     pub segs: Vec<Seg>,
+    /// Time factors for slopes; empty without a terrain file.
+    pub grades: Vec<[u16; 4]>,
+    pub terrain: Option<TerrainStats>,
+    /// See `format::pack_points`.
     pub geom: Vec<u8>,
     pub name_index: Vec<u32>,
+    /// By cell of the second level: how many names there were before it.
+    pub name_starts: Vec<u32>,
     pub names: Vec<u8>,
-    /// Compass bearing when leaving each end of a segment (`from`, `to`).
-    pub heads: Vec<[f32; 2]>,
-    /// Forbidden sequences of directed segments for cars and bicycles;
+    /// Compass bearing when leaving each end of a segment (`from`, `to`), as
+    /// it is stored: in 1/256 of a turn.
+    pub heads: Vec<[u8; 2]>,
+    /// The first junction and the first segment of every smallest cell, and
+    /// where the last one ends.
+    pub leaves: Vec<[u32; 2]>,
+    /// See [`cut::Cells::starts`].
+    pub starts: [Vec<u32>; cut::LEVELS - 1],
+    /// Segments that pass a border line, by number; the source's own numbers
+    /// of their ends.
+    pub gates: Vec<(u32, [i64; 2])>,
+    /// Forbidden sequences of directed segments by profile, none on foot;
     /// two elements — an ordinary turn, more — through a way.
-    pub forbidden: [Vec<Vec<u32>>; 2],
+    forbidden: [Vec<Vec<u32>>; cost::PROFILES],
+    /// Distinct limits for trucks, the first is "none"; the rest here and
+    /// `Seg::limit` are numbers in this list.
+    pub limits: Vec<Limits>,
+    /// Directed segments: who may pass through, not only come to an address.
+    pub through: HashMap<u32, u32>,
+    /// Junctions: who fits through what stands there.
+    pub passage: HashMap<u32, u32>,
+    /// Tags with conditions for trucks that are not taken into account.
+    pub conditions_skipped: usize,
     pub restrictions: usize,
     /// Restrictions that could not be tied to the network unambiguously.
     pub restrictions_skipped: usize,
 }
 
 impl Network {
+    pub fn forbidden(&self, profile: usize) -> &[Vec<u32>] {
+        &self.forbidden[profile]
+    }
+
     pub fn ends(&self, d: u32) -> (u32, u32) {
         let s = &self.segs[d as usize / 2];
         if d & 1 == 0 {
@@ -47,9 +80,11 @@ impl Network {
 
     /// Clockwise turn angle in `[-180, 180]`.
     pub fn angle(&self, a: u32, b: u32) -> f64 {
-        let arrive = self.heads[a as usize / 2][1 - (a & 1) as usize] + 180.0;
-        let leave = self.heads[b as usize / 2][(b & 1) as usize];
-        normalize(f64::from(leave - arrive))
+        let head = |d: u32, end: u32| {
+            let h = self.heads[d as usize / 2][((d ^ end) & 1) as usize];
+            f64::from(h) * 360.0 / 256.0
+        };
+        normalize(head(b, 0) - head(a, 1) - 180.0)
     }
 
     /// Roads the profile can use in at least one direction at a junction.
@@ -65,6 +100,28 @@ impl Network {
 
     pub fn open(&self, d: u32, profile: usize) -> bool {
         self.segs[d as usize / 2].speed[profile * 2 + (d & 1) as usize] > 0
+    }
+
+    pub fn weight(&self, d: u32, profile: usize) -> Option<u32> {
+        let grade = cost::grade(&self.grades, d, profile);
+        let dir = (d & 1) as usize;
+        cost::weight(&self.segs[d as usize / 2], profile, dir, grade)
+    }
+
+    /// All points of a segment.
+    pub fn points(&self, s: &Seg, line: &mut Vec<Coord>) -> anyhow::Result<()> {
+        let node = |n: u32| {
+            let c = self.nodes[n as usize];
+            Coord::new(c[0], c[1])
+        };
+        line.clear();
+        line.push(node(s.from));
+        if s.geom & 1 != 0 {
+            let at = (s.geom >> 1) as usize;
+            crate::format::unpack_points(&self.geom[at..], line[0], line)?;
+        }
+        line.push(node(s.to));
+        Ok(())
     }
 
     /// Turn cost without regard to turn restrictions.
@@ -125,8 +182,8 @@ struct RawRestriction {
     to: i64,
     via_node: Option<i64>,
     via_ways: Vec<i64>,
-    /// Applies to cars, to bicycles.
-    who: [bool; 2],
+    /// By profile.
+    who: [bool; cost::PROFILES],
 }
 
 fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<RawRestriction>) {
@@ -145,13 +202,18 @@ fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<Ra
         .iter()
         .find_map(|k| tags.get(k));
     let bike = tags.get("restriction:bicycle");
+    let truck = ["restriction:hgv", "restriction:motor_vehicle"]
+        .iter()
+        .find_map(|k| tags.get(k));
+    let heavy = truck::turn(tags);
     let except: HashSet<&str> = tags
         .get("except")
         .map(|v| v.split(';').map(str::trim).collect())
         .unwrap_or_default();
     let ex_car = except.contains("motorcar") || except.contains("motor_vehicle");
     let ex_bike = except.contains("bicycle");
-    let mut add = |value: &str, who: [bool; 2]| {
+    let ex_truck = except.contains("hgv") || except.contains("motor_vehicle");
+    let mut add = |value: &str, who: [bool; cost::PROFILES]| {
         let (only, rest) = match (value.strip_prefix("no_"), value.strip_prefix("only_")) {
             (Some(r), _) => (false, r),
             (_, Some(r)) => (true, r),
@@ -192,14 +254,25 @@ fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<Ra
         }
     };
     if let Some(v) = car {
-        add(v, [!ex_car, false]);
+        add(v, [!ex_car, false, false, false]);
     }
     if let Some(v) = bike {
-        add(v, [false, true]);
+        add(v, [false, false, true, false]);
+    }
+    if let Some(v) = truck {
+        add(v, [false, false, false, !ex_truck]);
+    }
+    if let Some(v) = heavy {
+        add(v, [false, false, false, !ex_truck]);
     }
     if let Some(v) = general {
-        let who = [!ex_car && car.is_none(), !ex_bike && bike.is_none()];
-        if who != [false, false] {
+        let who = [
+            !ex_car && car.is_none(),
+            false,
+            !ex_bike && bike.is_none(),
+            !ex_truck && truck.is_none(),
+        ];
+        if who.contains(&true) {
             add(v, who);
         }
     }
@@ -207,12 +280,36 @@ fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<Ra
 
 // ------------------------------------------------------------------ import --
 
+/// A stretch of a way between two junctions.
+#[derive(Clone, Copy)]
 struct Piece {
     way: u32,
     /// Range in `refs`, both ends included.
     first: u32,
     last: u32,
-    key: u64,
+}
+
+/// Ways, their tags and points. Equal sets of attributes are kept once.
+#[derive(Default)]
+struct Ways {
+    /// Attributes and name.
+    list: Vec<(u32, u32)>,
+    attrs: Vec<WayAttr>,
+    known: HashMap<WayAttr, u32>,
+}
+
+impl Ways {
+    fn push(&mut self, a: WayAttr, name: u32) {
+        let n = *self.known.entry(a).or_insert_with(|| {
+            self.attrs.push(a);
+            self.attrs.len() as u32 - 1
+        });
+        self.list.push((n, name));
+    }
+
+    fn attr(&self, way: u32) -> &WayAttr {
+        &self.attrs[self.list[way as usize].0 as usize]
+    }
 }
 
 const MISSING: Coord = Coord::new(i32::MIN, i32::MIN);
@@ -223,13 +320,21 @@ fn hilbert_key(c: Coord) -> u64 {
     hilbert::encode(32, q(c.lon), q(c.lat))
 }
 
-pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Result<Network> {
+pub fn read(
+    path: &Path,
+    terrain: Option<&Path>,
+    sizes: cut::Sizes,
+    main: bool,
+    progress: &(dyn Fn(&str, f32) + Sync),
+) -> anyhow::Result<Network> {
     let pbf = PbfFile::open(path)?;
 
     progress("restrictions", 0.0);
     let mut raw = Vec::new();
+    let mut lines = gates::Lines::default();
     pbf.for_each_ordered(Want::RELATIONS, |b| {
         for r in &b.relations {
+            lines.relation(b.relation_tags(r), b.members(r));
             let members: Vec<_> = b
                 .members(r)
                 .iter()
@@ -245,26 +350,40 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
         .collect();
 
     progress("ways", 0.0);
-    let mut attrs: Vec<(WayAttr, u32)> = Vec::new();
+    let mut ways = Ways::default();
     let mut starts: Vec<u32> = vec![0];
     let mut refs: Vec<i64> = Vec::new();
     let mut way_of: HashMap<i64, u32> = HashMap::new();
     let mut names = Names::default();
+    let mut rules: HashMap<u32, truck::Rules> = HashMap::new();
+    let mut skipped = 0;
     pbf.for_each_ordered(Want::WAYS, |b| {
         for w in &b.ways {
+            // Borders are often drawn by ways without tags.
             let t = b.way_tags(w);
-            if t.is_empty() {
-                continue;
-            }
             let line = b.way_refs(w);
             if line.len() < 2 {
                 continue;
             }
-            let Some(a) = tags::way(t) else { continue };
-            if mentioned.contains(&w.id) {
-                way_of.insert(w.id, attrs.len() as u32);
+            lines.way(w.id, t, line);
+            let Some((a, truck)) = tags::way(t) else {
+                continue;
+            };
+            if main && !tags::between_towns(&a) {
+                continue;
             }
-            attrs.push((a, names.intern(t)));
+            skipped += truck.skipped as usize;
+            if [truck.hard, truck.through]
+                .concat()
+                .iter()
+                .any(|l| !l.is_none())
+            {
+                rules.insert(ways.list.len() as u32, truck);
+            }
+            if mentioned.contains(&w.id) {
+                way_of.insert(w.id, ways.list.len() as u32);
+            }
+            ways.push(a, names.intern(t));
             let begin = refs.len();
             for &r in line {
                 if refs.len() == begin || refs.last() != Some(&r) {
@@ -305,8 +424,10 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
             junction[refs[w[1] as usize - 1] as usize] = true;
         }
     }
+    lines.sort();
     let mut coords = vec![MISSING; ids.len()];
     let mut flags: HashMap<u32, u16> = HashMap::new();
+    let mut narrow: HashMap<u32, Limits> = HashMap::new();
     let mut at = 0usize;
     let mut last = i64::MIN;
     pbf.for_each_ordered(Want::NODES, |b| {
@@ -315,6 +436,7 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
                 at = ids.partition_point(|v| *v < p.id);
             }
             last = p.id;
+            lines.node(p.id, p.coord);
             while at < ids.len() && ids[at] < p.id {
                 at += 1;
             }
@@ -327,12 +449,39 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
                         flags.insert(at as u32, f);
                         junction[at] = true;
                     }
+                    let l = truck::node(t);
+                    if !l.is_none() {
+                        narrow.insert(at as u32, l);
+                        junction[at] = true;
+                    }
                 }
             }
         }
         Ok(())
     })?;
     drop(pbf);
+    // Of the numbers in the source only these are needed later.
+    let place = |id: i64| ids.binary_search(&id).ok().map(|i| i as u32);
+    let via: HashMap<i64, u32> = (raw.iter().filter_map(|r| r.via_node))
+        .filter_map(|id| Some((id, place(id)?)))
+        .collect();
+    let gates: HashMap<[u32; 2], [i64; 2]> = {
+        let index = lines.index();
+        (0..ways.list.len())
+            .into_par_iter()
+            .flat_map_iter(|w| refs[starts[w] as usize..starts[w + 1] as usize].windows(2))
+            .filter(|w| {
+                let [a, b] = [coords[w[0] as usize], coords[w[1] as usize]];
+                a != MISSING && b != MISSING && index.crossed(a, b)
+            })
+            .map(|w| ([w[0], w[1]], [ids[w[0] as usize], ids[w[1] as usize]]))
+            .collect()
+    };
+    for p in gates.keys().flatten() {
+        junction[*p as usize] = true;
+    }
+    let points = ids.len();
+    drop(ids);
 
     progress("segments", 0.0);
     let mut pieces: Vec<Piece> = Vec::new();
@@ -350,7 +499,6 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
                         way: way as u32,
                         first: f,
                         last: i - 1,
-                        key: 0,
                     });
                 }
                 continue;
@@ -365,7 +513,6 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
                         way: way as u32,
                         first: f,
                         last: i,
-                        key: 0,
                     });
                     first = Some(i);
                 }
@@ -378,111 +525,178 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
         pieces.len() < 1 << 28,
         "too many road segments for one graph"
     );
-    // Neighbours on the map become neighbours on disk.
-    pieces.par_iter_mut().for_each(|p| {
-        let line = &refs[p.first as usize..=p.last as usize];
-        p.key = hilbert_key(coords[line[line.len() / 2] as usize]);
-    });
-    pieces.par_sort_unstable_by_key(|p| (p.key, p.way, p.first));
-
-    let mut order: Vec<(u64, u32)> = pieces
-        .par_iter()
-        .flat_map_iter(|p| [p.first, p.last])
-        .map(|r| {
-            let p = refs[r as usize];
-            (hilbert_key(coords[p as usize]), p)
+    // Neighbours on the map become neighbours on disk: junctions and segments
+    // are stored by the cells of the network they are in.
+    drop(junction);
+    let ends = |p: &Piece| [p.first, p.last].map(|r| refs[r as usize] as usize);
+    let mut number = vec![u32::MAX; points];
+    for p in &pieces {
+        for v in ends(p) {
+            number[v] = 0;
+        }
+    }
+    let order: Vec<u32> = {
+        let mut keys: Vec<(u64, u32)> = (number.par_iter().enumerate())
+            .filter(|(_, n)| **n == 0)
+            .map(|(p, _)| (hilbert_key(coords[p]), p as u32))
+            .collect();
+        keys.par_sort_unstable();
+        keys.into_iter().map(|k| k.1).collect()
+    };
+    for (&p, i) in order.iter().zip(0..) {
+        number[p as usize] = i;
+    }
+    progress("cells", 0.0);
+    let cells = {
+        let places: Vec<[i32; 2]> = (order.par_iter())
+            .map(|p| [coords[*p as usize].lon, coords[*p as usize].lat])
+            .collect();
+        let edges = pieces.par_iter().map(|p| ends(p).map(|p| number[p]));
+        cut::cut(&places, edges.collect(), sizes)
+    };
+    let mut leaves: Vec<[u32; 2]> = Vec::with_capacity(cells.sizes.len() + 1);
+    let mut leaf_of = vec![0u32; order.len()];
+    let mut net = Network {
+        limits: vec![Limits::NONE],
+        conditions_skipped: skipped,
+        ..Network::default()
+    };
+    let mut known = HashMap::from([(Limits::NONE, 0u32)]);
+    let mut number_of = |l: Limits, list: &mut Vec<Limits>| {
+        *known.entry(l).or_insert_with(|| {
+            list.push(l);
+            list.len() as u32 - 1
+        })
+    };
+    let mut rest = &cells.order[..];
+    for (size, leaf) in cells.sizes.iter().zip(0..) {
+        let own;
+        (own, rest) = rest.split_at(*size as usize);
+        leaves.push([net.nodes.len() as u32, 0]);
+        for &i in own {
+            let p = order[i as usize];
+            let v = net.nodes.len() as u32;
+            number[p as usize] = v;
+            leaf_of[v as usize] = leaf;
+            let c = coords[p as usize];
+            net.nodes.push([c.lon, c.lat]);
+            net.node_flags.push(flags.get(&p).copied().unwrap_or(0));
+            if let Some(l) = narrow.get(&p) {
+                let l = number_of(*l, &mut net.limits);
+                net.passage.insert(v, l);
+                net.node_flags[v as usize] |= node::PASSAGE;
+            }
+        }
+    }
+    leaves.push([net.nodes.len() as u32, 0]);
+    net.starts = cells.starts;
+    drop(order);
+    let mut keys: Vec<(u64, u32)> = (pieces.par_iter().enumerate())
+        .map(|(i, p)| {
+            let line = &refs[p.first as usize..=p.last as usize];
+            let [a, b] = ends(p).map(|p| leaf_of[number[p] as usize]);
+            // Roads to other cells come first: their numbers are far apart.
+            let near = hilbert_key(coords[line[line.len() / 2] as usize]) >> 20;
+            (
+                u64::from(a) << 45 | u64::from(a == b) << 44 | near,
+                i as u32,
+            )
         })
         .collect();
-    order.par_sort_unstable();
-    order.dedup();
-    let mut number = vec![u32::MAX; ids.len()];
-    let mut net = Network::default();
-    for &(_, p) in &order {
-        number[p as usize] = net.nodes.len() as u32;
-        let c = coords[p as usize];
-        net.nodes.push([c.lon, c.lat]);
-        net.node_flags.push(flags.get(&p).copied().unwrap_or(0));
+    drop(leaf_of);
+    keys.par_sort_unstable();
+    for (l, leaf) in leaves.iter_mut().zip(0..) {
+        l[1] = keys.partition_point(|k| k.0 >> 45 < leaf) as u32;
     }
-    drop(order);
+    let pieces: Vec<Piece> = (keys.par_iter()).map(|k| pieces[k.1 as usize]).collect();
+    drop(keys);
+    net.leaves = leaves;
 
     // Geometry, lengths and bearings.
-    let shapes: Vec<(u32, [f32; 2], Vec<u8>)> = pieces
-        .par_iter()
-        .map(|p| {
-            let line: Vec<Coord> = refs[p.first as usize..=p.last as usize]
-                .iter()
-                .map(|r| coords[*r as usize])
-                .collect();
-            let mut g = Vec::new();
-            if line.len() > 2 {
-                varint::put(&mut g, line.len() as u64 - 2);
-                for w in line[..line.len() - 1].windows(2) {
-                    varint::put_signed(&mut g, i64::from(w[1].lon) - i64::from(w[0].lon));
-                    varint::put_signed(&mut g, i64::from(w[1].lat) - i64::from(w[0].lat));
-                }
-                g.resize(g.len().next_multiple_of(4), 0);
+    progress("shapes", 0.0);
+    let in_town = settlements(&pieces, &ways, &refs, &coords);
+    net.segs.reserve_exact(pieces.len());
+    net.heads.reserve_exact(pieces.len());
+    for chunk in pieces.chunks(1 << 16) {
+        let shapes: Vec<Shape> = (chunk.par_iter())
+            .map(|p| shape(p, &refs, &coords))
+            .collect();
+        for (p, s) in chunk.iter().zip(shapes) {
+            let geom = u32::try_from(net.geom.len())?;
+            anyhow::ensure!(geom < 1 << 31, "too many road points for one graph");
+            let a = ways.attr(p.way);
+            let mid = coords[refs[((p.first + p.last) / 2) as usize] as usize];
+            let in_town = in_town.contains(&cell(mid));
+            let ends = ends(p);
+            let mut seg = Seg {
+                from: number[ends[0]],
+                to: number[ends[1]],
+                geom: geom << 1 | u32::from(!s.points.is_empty()),
+                len_cm: s.len_cm,
+                name: ways.list[p.way as usize].1,
+                flags: a.flags,
+                class: a.class,
+                ..Seg::default()
+            };
+            net.geom.extend_from_slice(&s.points);
+            if in_town {
+                seg.flags |= flag::URBAN;
             }
-            let cm = (geodesy::length(&line) * 100.0).round() as u32;
-            let heads = [head(line.iter()), head(line.iter().rev())];
-            (cm, heads, g)
-        })
-        .collect();
-    net.geom = vec![0; 4];
-    let urban = settlements(&pieces, &shapes, &attrs, &refs, &coords);
-    for (p, (len_cm, heads, g)) in pieces.iter().zip(&shapes) {
-        let (a, name) = &attrs[p.way as usize];
-        let mid = coords[refs[((p.first + p.last) / 2) as usize] as usize];
-        let in_town = urban.contains(&cell(mid));
-        let mut s = Seg {
-            from: number[refs[p.first as usize] as usize],
-            to: number[refs[p.last as usize] as usize],
-            geom: 0,
-            len_cm: *len_cm,
-            name: *name,
-            flags: a.flags,
-            class: a.class,
-            ..Seg::default()
-        };
-        if in_town {
-            s.flags |= crate::format::flag::URBAN;
-        }
-        if !g.is_empty() {
-            s.geom = u32::try_from(net.geom.len() / 4)?;
-            net.geom.extend_from_slice(g);
-        }
-        // A published crossing time describes the whole way.
-        let ferry = (a.crossing > 0).then(|| {
-            let w = p.way as usize;
-            let line = &refs[starts[w] as usize..starts[w + 1] as usize];
-            let m: f64 = line
-                .windows(2)
-                .map(|w| (coords[w[0] as usize], coords[w[1] as usize]))
-                .filter(|(a, b)| *a != MISSING && *b != MISSING)
-                .map(|(a, b)| geodesy::distance(a, b))
-                .sum();
-            (m / f64::from(a.crossing) * 3.6).clamp(1.0, 50.0)
-        });
-        for profile in 0..cost::PROFILES {
-            for dir in 0..2 {
-                if a.open >> (profile * 2 + dir) & 1 == 0 {
-                    continue;
-                }
-                s.speed[profile * 2 + dir] = match (profile, ferry) {
-                    (cost::CAR, Some(v)) => v.round() as u8,
-                    (_, Some(v)) => (v * 5.0).round() as u8,
-                    (cost::CAR, None) => tags::car_speed(a, dir, in_town),
-                    (cost::FOOT, None) => a.foot,
-                    _ => a.bike,
-                };
+            if let Some(ids) = gates.get(&ends.map(|e| e as u32)) {
+                net.gates.push((net.segs.len() as u32, *ids));
             }
+            // A published crossing time describes the whole way.
+            let ferry = (a.crossing > 0).then(|| {
+                let w = p.way as usize;
+                let line = &refs[starts[w] as usize..starts[w + 1] as usize];
+                let m: f64 = line
+                    .windows(2)
+                    .map(|w| (coords[w[0] as usize], coords[w[1] as usize]))
+                    .filter(|(a, b)| *a != MISSING && *b != MISSING)
+                    .map(|(a, b)| geodesy::distance(a, b))
+                    .sum();
+                (m / f64::from(a.crossing) * 3.6).clamp(1.0, 50.0)
+            });
+            for profile in 0..cost::PROFILES {
+                for dir in 0..2 {
+                    if a.open >> (profile * 2 + dir) & 1 == 0 {
+                        continue;
+                    }
+                    seg.speed[profile * 2 + dir] = match (profile, ferry) {
+                        (cost::CAR | cost::TRUCK, Some(v)) => v.round() as u8,
+                        (_, Some(v)) => (v * 5.0).round() as u8,
+                        (cost::CAR, None) => tags::car_speed(a, dir, in_town),
+                        (cost::TRUCK, None) => tags::truck_speed(a, dir, in_town),
+                        (cost::FOOT, None) => a.foot,
+                        _ => a.bike,
+                    };
+                }
+            }
+            if let Some(r) = rules.get(&p.way) {
+                for dir in 0..2 {
+                    seg.limit[dir] = number_of(r.hard[dir], &mut net.limits);
+                    let l = number_of(r.through[dir], &mut net.limits);
+                    if l != 0 && seg.speed[cost::TRUCK * 2 + dir] > 0 {
+                        seg.flags |= flag::THROUGH;
+                        net.through
+                            .insert(net.segs.len() as u32 * 2 + dir as u32, l);
+                    }
+                }
+            }
+            net.segs.push(seg);
+            net.heads.push(s.heads);
         }
-        net.segs.push(s);
-        net.heads.push(*heads);
     }
-    drop(shapes);
-    (net.name_index, net.names) = (names.index, names.data);
+    net.geom.extend_from_slice(&[0; 8]);
+    drop(refs);
+    drop(coords);
+    let via: HashMap<i64, u32> = (via.into_iter())
+        .map(|(id, p)| (id, number[p as usize]))
+        .collect();
+    drop(number);
+    names.arrange(&mut net);
 
-    // Adjacency.
+    progress("adjacency", 0.0);
     let mut index = vec![0u32; net.nodes.len() + 1];
     for s in &net.segs {
         index[s.from as usize + 1] += 1;
@@ -492,7 +706,7 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
         index[i] += index[i - 1];
     }
     let mut fill = index.clone();
-    net.adj = vec![0; net.segs.len() * 2];
+    net.adj = vec![0; index[index.len() - 1] as usize];
     for (i, s) in net.segs.iter().enumerate() {
         for (n, d) in [(s.from, 0), (s.to, 1)] {
             let at = &mut fill[n as usize];
@@ -510,6 +724,7 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
             segs_of.entry(p.way).or_default().push(i as u32);
         }
     }
+    drop(pieces);
     let none = Vec::new();
     let find = |id: i64| {
         way_of
@@ -518,22 +733,18 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
             .unwrap_or(&none)
     };
     for r in &raw {
-        let via = r.via_node.map(|id| {
-            let i = ids.partition_point(|v| *v < id);
-            (ids.get(i) == Some(&id)).then(|| number[i])
-        });
-        let via = match via {
-            Some(None | Some(u32::MAX)) => continue, // Not on our roads.
-            Some(v) => v,
+        let via = match r.via_node.map(|id| via.get(&id)) {
+            Some(None | Some(&u32::MAX)) => continue, // Not on our roads.
+            Some(v) => v.copied(),
             None => None,
         };
-        let mut ways = Vec::new();
+        let mut via_ways = Vec::new();
         for id in &r.via_ways {
-            ways.push(find(*id).as_slice());
+            via_ways.push(find(*id).as_slice());
         }
-        for (i, profile) in [cost::CAR, cost::BIKE].into_iter().enumerate() {
+        for i in 0..cost::PROFILES {
             if r.who[i] {
-                match resolve(&net, profile, r, find(r.from), via, &ways, find(r.to)) {
+                match resolve(&net, i, r, find(r.from), via, &via_ways, find(r.to)) {
                     Some(list) => {
                         net.forbidden[i].extend(list);
                         net.restrictions += usize::from(i == 0);
@@ -547,8 +758,57 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
         f.sort_unstable();
         f.dedup();
     }
+    for i in 0..cost::PROFILES {
+        for f in std::mem::take(&mut net.forbidden[i]) {
+            for d in &f[..f.len() - 1] {
+                let n = net.ends(*d).1;
+                net.node_flags[n as usize] |= node::RULE;
+            }
+            net.forbidden[i].push(f);
+        }
+    }
+    progress("zones", 0.0);
     crate::states::enclose(&mut net);
+    match terrain {
+        Some(path) => {
+            progress("heights", 0.0);
+            let (grades, stats) = heights::grades(&net, path)?;
+            net.grades = grades;
+            net.terrain = Some(stats);
+        }
+        // Graphs without heights stay what they were.
+        None => net
+            .segs
+            .iter_mut()
+            .for_each(|s| s.flags &= !flag::STRUCTURE),
+    }
     Ok(net)
+}
+
+#[derive(Default)]
+struct Shape {
+    len_cm: u32,
+    /// See `Network::heads`.
+    heads: [u8; 2],
+    /// Inner points as they are stored.
+    points: Vec<u8>,
+}
+
+fn shape(p: &Piece, refs: &[u32], coords: &[Coord]) -> Shape {
+    let line: Vec<Coord> = refs[p.first as usize..=p.last as usize]
+        .iter()
+        .map(|r| coords[*r as usize])
+        .collect();
+    let mut points = Vec::new();
+    if line.len() > 2 {
+        crate::format::pack_points(&line[..line.len() - 1], &mut points);
+    }
+    let turn = |deg: f32| (deg * 256.0 / 360.0).round() as u32 as u8;
+    Shape {
+        len_cm: (geodesy::length(&line) * 100.0).round() as u32,
+        heads: [head(line.iter()), head(line.iter().rev())].map(turn),
+        points,
+    }
 }
 
 /// Bearing towards the point about 15 m away: the very first metres of a
@@ -576,18 +836,22 @@ fn cell(c: Coord) -> (i32, i32) {
 /// because of the settlement, but streets with houses give it away.
 fn settlements(
     pieces: &[Piece],
-    shapes: &[(u32, [f32; 2], Vec<u8>)],
-    attrs: &[(WayAttr, u32)],
+    ways: &Ways,
     refs: &[u32],
     coords: &[Coord],
 ) -> HashSet<(i32, i32)> {
     use crate::format::class;
     let mut metres: HashMap<(i32, i32), f32> = HashMap::new();
-    for (p, s) in pieces.iter().zip(shapes) {
-        let c = attrs[p.way as usize].0.class;
+    for p in pieces {
+        let c = ways.attr(p.way).class;
         if c == class::RESIDENTIAL || c == class::LIVING_STREET {
-            let mid = coords[refs[((p.first + p.last) / 2) as usize] as usize];
-            *metres.entry(cell(mid)).or_default() += s.0 as f32 / 100.0;
+            let line = &refs[p.first as usize..=p.last as usize];
+            let mid = coords[line[(line.len() - 1) / 2] as usize];
+            let place = |r: u32| coords[r as usize];
+            let m: f64 = (line.windows(2))
+                .map(|w| geodesy::distance(place(w[0]), place(w[1])))
+                .sum();
+            *metres.entry(cell(mid)).or_default() += m as f32;
         }
     }
     let around = |c: (i32, i32)| -> f32 {
@@ -749,7 +1013,44 @@ impl Names {
     }
 }
 
+impl Names {
+    /// Numbers names in the order of the segments: neighbours, which often
+    /// share them, get close numbers.
+    fn arrange(self, net: &mut Network) {
+        let mut number = vec![0u32; self.index.len()];
+        net.name_index = vec![0];
+        net.names = vec![0; 5];
+        let large = |net: &Network, i: usize| {
+            let leaf = net.starts[0].get(i).map(|l| *l as usize);
+            leaf.map(|l| net.leaves[l][1] as usize)
+        };
+        let mut next = 0;
+        for i in 0..net.segs.len() {
+            while large(net, next) == Some(i) {
+                net.name_starts.push(net.name_index.len() as u32);
+                next += 1;
+            }
+            let s = &mut net.segs[i];
+            if s.name == 0 {
+                continue;
+            }
+            let old = s.name as usize;
+            if number[old] == 0 {
+                number[old] = net.name_index.len() as u32;
+                net.name_index.push(net.names.len() as u32);
+                let at = self.index[old] as usize;
+                let end = self
+                    .index
+                    .get(old + 1)
+                    .map_or(self.data.len(), |e| *e as usize);
+                net.names.extend_from_slice(&self.data[at..end]);
+            }
+            s.name = number[old];
+        }
+    }
+}
+
 /// True when a junction blocks the profile.
 pub fn blocked(flags: u16, profile: usize) -> bool {
-    flags & (node::BLOCK_CAR << profile) != 0
+    flags & node::block(profile) != 0
 }

@@ -1,0 +1,73 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "ncei-tsunamis"
+readiness = "ready"
+group = "nature"
+theme = "geology"
+color = "#0b7285"
+icon = "waves"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Тарихтағы цунами (NOAA)"
+ru = "Цунами в истории (NOAA)"
+en = "Tsunamis in history (NOAA)"
+
+[about]
+kk = "Цунами көздері б.з.д. 2000 жылдан бері. Кейбір ескі оқиғалар күмәнді: сенімділік 1-ден (өте күмәнді) 4-ке (анық цунами) дейін."
+ru = "Источники цунами с 2000 года до н. э. Часть старых событий сомнительна: достоверность от 1 (очень сомнительно) до 4 (точно было); ошибочные записи не показаны."
+en = "Sources of tsunamis since 2000 BC. Some old events are doubtful: validity from 1 (very doubtful) to 4 (definite); erroneous entries are left out."
+
+[license]
+id = "LicenseRef-NOAA-public-domain"
+attribution = "NOAA National Centers for Environmental Information, Global Historical Tsunami Database, doi:10.7289/V5PN93H7"
+url = "https://www.ncei.noaa.gov/privacy"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/tsunamis/events?itemsPerPage=200"]
+paging = { param = "page", first = 1, step = 1, max_pages = 100 }
+
+[schedule]
+every = "30d"
+fresh_for = "400d"
+at_least = "1h"
+
+[mapping]
+records = "items"
+id = "id"
+name = { en = "locationName" }
+lon = "longitude"
+lat = "latitude"
+# -1 is an erroneous entry, 0 not a tsunami.
+only = { eventValidity = ["1", "2", "3", "4"] }
+
+[[mapping.props]]
+id = "year"
+path = "year"
+names = { kk = "Жыл (теріс — б.з.д.)", ru = "Год (отрицательный — до н. э.)", en = "Year (negative: BC)" }
+
+[[mapping.props]]
+id = "height"
+path = "maxWaterHeight"
+unit = "m"
+names = { kk = "Судың ең үлкен биіктігі", ru = "Наибольшая высота воды", en = "Greatest height of water" }
+
+[[mapping.props]]
+id = "validity"
+path = "eventValidity"
+names = { kk = "Сенімділігі, 1–4", ru = "Достоверность, 1–4", en = "Validity, 1–4" }
+
+[[mapping.props]]
+id = "deaths"
+path = "deathsTotal"
+names = { kk = "Қаза тапқандар", ru = "Погибшие", en = "Deaths" }
+
+[[mapping.props]]
+id = "country"
+path = "country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }

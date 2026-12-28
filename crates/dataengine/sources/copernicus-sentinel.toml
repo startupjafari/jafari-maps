@@ -1,0 +1,34 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "copernicus-sentinel"
+readiness = "unavailable"
+group = "nature"
+theme = "satellite"
+color = "#364fc7"
+icon = "satellite"
+shape = "raster"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Sentinel жерсерік суреттері (Copernicus)"
+ru = "Снимки Sentinel (Copernicus)"
+en = "Sentinel images (Copernicus)"
+
+[reason]
+kk = "Каталог ашық, бірақ суреттерді жүктеуге тіркелу, ал картаға шығаруға үлкен растрларды өңдеу керек; бұл нұсқада жоқ. Шолу суреті — NASA GIBS көзінде."
+ru = "Каталог открыт, но для скачивания снимков нужна регистрация, а для показа — обработка больших растров; в этой версии её нет. Обзорный снимок даёт источник NASA GIBS."
+en = "The catalogue is open, but downloading needs a registration and showing needs processing of large rasters, which this version does not have. The NASA GIBS source gives an overview image."
+
+[license]
+id = "LicenseRef-Copernicus-Sentinel"
+attribution = "Copernicus Sentinel data"
+url = "https://documentation.dataspace.copernicus.eu/"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

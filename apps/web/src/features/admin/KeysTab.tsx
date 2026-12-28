@@ -10,7 +10,7 @@ import { copy } from '../../lib/share';
 import { Failure } from '../search/SearchSheet';
 import { Table, TableSkeleton } from './Table';
 
-const SCOPES = ['tiles', 'search', 'routing', 'layers:read', 'layers:write'] as const;
+const SCOPES = ['tiles', 'search', 'routing', 'layers:read', 'layers:write', 'tracks:read', 'tracks:write'] as const;
 type Days = '0' | '30' | '90' | '365';
 type Scope = (typeof SCOPES)[number];
 interface Key {

@@ -109,6 +109,20 @@ impl Labels {
         self.heap.push(Reverse((dist, label)));
     }
 
+    /// The nearest queued vertices, so many, in no order.
+    pub fn nearest(&self, count: usize) -> Vec<u32> {
+        let queued = self.heap.iter().map(|r| r.0);
+        let mut all: Vec<(u32, u32)> = queued
+            .filter(|(d, l)| self.labels[*l as usize].dist == *d)
+            .collect();
+        if all.len() > count {
+            all.select_nth_unstable(count);
+            all.truncate(count);
+        }
+        let node = |(_, l): (u32, u32)| self.labels[l as usize].node;
+        all.into_iter().map(node).collect()
+    }
+
     /// Smallest queued distance, without outdated entries.
     pub fn peek(&mut self) -> Option<u32> {
         while let Some(&Reverse((d, l))) = self.heap.peek() {

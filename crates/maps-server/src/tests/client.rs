@@ -96,9 +96,11 @@ impl Client {
     }
 
     pub async fn send(&mut self, method: &str, path: &str, kind: &str, body: Vec<u8>) -> Reply {
-        let req = self.request(method, path, kind, body);
+        let req = self.request(method, path, kind, body.clone());
         let io = tokio::net::TcpStream::connect(self.addr).await.unwrap();
         let r = exchange(io, req).await;
+        let kind = r.header("content-type");
+        super::contract::check(method, path, &body, r.status, kind, &r.body);
         for v in r.headers.get_all("set-cookie") {
             let v = v.to_str().unwrap();
             let (name, rest) = v.split_once('=').unwrap();

@@ -1,25 +1,35 @@
 import type { LngLat, Overlay } from '@jafari/maps';
 import { Button, IconButton, Note, Segmented, Skeleton, State } from '@jafari/maps-ui';
 import {
-  ArrowUp, ArrowUpDown, Bike, Car, Check, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight,
-  Plus, RefreshCw, RotateCcw, RouteOff, Trash2, Undo2,
+  ArrowUp, ArrowUpDown, Bike, Car, Clock, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight, Navigation,
+  Plus, RefreshCw, RotateCcw, RouteOff, Trash2, Truck, Undo2,
 } from 'lucide-react';
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
-import { ApiError, type Avoid, getRoute, type Route, type Step } from '../../lib/api';
-import { can, useDataset, useLoad } from '../../lib/data';
+import { ApiError, type Avoid, getRoute, type Profile, type Route, type Step } from '../../lib/api';
+import { nameIn, useWorld } from '../../lib/world';
+import { can, profilesOf, useDataset, useLoad } from '../../lib/data';
+import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
 import { formatCoords } from '../../lib/geo';
 import { writeGeoFile } from '../../lib/geofiles';
 import { MAX_POINTS, refine, useNav } from '../../lib/nav';
 import { download } from '../../lib/share';
 import { fly, framing, inView, type PinSpec, useMap, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
+import { Direction } from '../analytics/Direction';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { ToggleTile } from '../ToggleTile';
+import { Elevation } from './Elevation';
+import { start, useTrip } from './follow';
+import { Guide } from './Guide';
 import { PointField } from './PointField';
-import { letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
+import { VehicleForm } from './VehicleForm';
+import { avoidable, letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
 
-const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
+const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry', 'toll'];
+const PROFILE_ICONS: Record<Profile, LucideIcon> = { car: Car, truck: Truck, foot: Footprints, bicycle: Bike };
+const START = { car: 'drive', truck: 'drive', bicycle: 'ride', foot: 'walk' } as const satisfies Record<Profile, string>;
 const NO_ROUTE = new Set(['no_route', 'point_too_far', 'outside_coverage']);
 
 /** The trip the map has already shown: opening the panel again must not move it. */
@@ -28,6 +38,8 @@ let fitted = '';
 export default function RouteSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const dataset = useDataset();
+  const going = useTrip((x) => x !== null);
+  if (going) return <Guide onClose={onClose} />;
   if (dataset && !can(dataset, 'routing'))
     return (
       <Sheet id="route-off" title={t.route.title} onClose={onClose}>
@@ -44,7 +56,12 @@ function Planner({ onClose }: { onClose(): void }) {
   const map = useMap();
   const colors = useMapColors();
   const f = useFormat();
-  const { via, profile, avoid, alt } = useNav((n) => n);
+  const { via, profile, avoid: chosenAvoid, vehicle, alt } = useNav((n) => n);
+  const avoid = avoidable(profile, chosenAvoid);
+  const profiles = profilesOf(dataset);
+  // A link may name a mode this dataset does not have.
+  const known = profiles.includes(profile);
+  const truck = profile === 'truck';
   const labelOf = useLabels();
   const [target, setTarget] = useState<number | null>(null);
   const [step, setStep] = useState<Step | null>(null);
@@ -52,11 +69,11 @@ function Planner({ onClose }: { onClose(): void }) {
   const ready = points.length >= 2 && points.length === via.length;
 
   const { data, error, loading, reload } = useLoad(
-    ready && dataset ? JSON.stringify([dataset.id, dataset.version, lang, profile, points, avoid]) : null,
-    (s) => getRoute({ profile, points, alternatives: points.length === 2 ? 2 : 0, lang, avoid }, dataset!.id, s),
+    ready && known && dataset ? JSON.stringify([dataset.id, dataset.version, lang, profile, points, avoid, truck && vehicle]) : null,
+    (s) => getRoute({ profile, points, alternatives: points.length === 2 ? 2 : 0, lang, avoid, ...(truck && { vehicle }) }, dataset!.id, s),
     { keep: true, delay: 60 },
   );
-  const routes = ready && !error ? (data?.routes ?? []) : [];
+  const routes = ready && known && !error ? (data?.routes ?? []) : [];
   const chosen = routes[Math.min(alt, routes.length - 1)] ?? null;
   const nameOf = (i: number) => {
     const p = via[i];
@@ -119,6 +136,7 @@ function Planner({ onClose }: { onClose(): void }) {
       },
     [chosen, colors],
   );
+  const way = useMemo(() => (chosen ? [chosen.geometry] : []), [chosen]);
   const others = useMemo((): Overlay | null => {
     const rest = routes.filter((r) => r !== chosen).map((r) => r.geometry);
     return rest.length ? { type: 'line', coordinates: rest, color: colors.routeAlt, width: 5, order: 20, outline: { color: colors.casing, width: 1.5 } } : null;
@@ -149,10 +167,13 @@ function Planner({ onClose }: { onClose(): void }) {
       id="route"
       title={t.route.title}
       heading={
-        chosen && (
+        // The answer is below the form and may be off the screen, so its gist is told here too.
+        chosen ? (
           <p className="jm-num" aria-live="polite">
             <b>{f.duration(chosen.duration)}</b>, {f.distance(chosen.distance)}
           </p>
+        ) : (
+          ready && !loading && error && <p className="muted">{NO_ROUTE.has(error.code) ? t.route.none : error.code === 'timeout' ? t.route.slow : explain(error).title}</p>
         )
       }
       onClose={onClose}
@@ -169,11 +190,7 @@ function Planner({ onClose }: { onClose(): void }) {
           label={t.route.profile}
           value={profile}
           onChange={(p) => refine({ profile: p, alt: 0 })}
-          options={[
-            { value: 'car', label: t.route.car, icon: Car },
-            { value: 'foot', label: t.route.foot, icon: Footprints },
-            { value: 'bicycle', label: t.route.bicycle, icon: Bike },
-          ]}
+          options={profiles.map((p) => ({ value: p, label: t.route[p], icon: PROFILE_ICONS[p] }))}
         />
       </div>
       <div className="section">
@@ -203,18 +220,25 @@ function Planner({ onClose }: { onClose(): void }) {
           {t.route.add}
         </Button>
       </div>
-      <AvoidList value={avoid} foot={profile === 'foot'} />
-      {!ready ? (
+      {truck && known && <VehicleForm value={vehicle} rejected={error?.code === 'bad_vehicle'} />}
+      <AvoidList value={chosenAvoid} profile={profile} />
+      {!known ? (
+        <State icon={RouteOff} title={t.route.noProfile} text={t.route.noProfileText} />
+      ) : !ready ? (
         <div className="section">
           <p className="muted hint">{t.route.emptyText}</p>
         </div>
       ) : error ? (
-        error instanceof ApiError && NO_ROUTE.has(error.code) ? (
+        ['no_routing_data', 'no_border_route'].includes(error.code) ? (
+          <State icon={RouteOff} {...explain(error)} />
+        ) : error instanceof ApiError && NO_ROUTE.has(error.code) ? (
           <State
             icon={RouteOff}
             title={error.code === 'outside_coverage' ? t.errors.outside : t.route.none}
-            text={error.code === 'outside_coverage' ? undefined : t.route.noneText}
+            text={error.code === 'outside_coverage' ? undefined : truck ? t.route.noneTruckText : t.route.noneText}
           />
+        ) : error.code === 'timeout' ? (
+          <State icon={Clock} tone="error" title={t.route.slow} text={t.route.slowText} action={<Button onClick={reload}>{t.app.retry}</Button>} />
         ) : (
           <Failure error={error} retry={reload} />
         )
@@ -228,9 +252,32 @@ function Planner({ onClose }: { onClose(): void }) {
         <div aria-busy={loading} className="routes">
           <Options routes={routes} chosen={chosen} />
           <div className="pad stack">
-            <Note>{profile === 'car' ? t.route.noTraffic : t.route.noTrafficFoot}</Note>
+            <Button
+              variant="primary"
+              icon={Navigation}
+              block
+              disabled={loading || !isSecureContext || !navigator.geolocation}
+              onClick={() =>
+                start(
+                  { dataset: dataset!.id, profile, avoid, ...(truck && { vehicle }) },
+                  chosen,
+                  points.map((position, i) => ({ position, letter: letter(i), name: nameOf(i) })),
+                )
+              }
+            >
+              {t.follow[START[profile]]}
+            </Button>
+            {!isSecureContext ? <Note tone="warning">{t.follow.insecure}</Note> : !navigator.geolocation && <Note tone="warning">{t.follow.noDevice}</Note>}
+          </div>
+          <div className="pad stack">
+            <Note>{truck ? `${t.route.noTrafficTruck}. ${t.route.vehicle.caution}` : profile === 'car' ? t.route.noTraffic : chosen.relief ? t.route.reliefFoot : t.route.noReliefFoot}</Note>
+            {data?.crossings?.map((c, i) => <Border key={i} {...c} />)}
             {data?.waypoints.map((w, i) => w.distance > 60 && <OffRoad key={i} index={i} metres={w.distance} />)}
           </div>
+          <div className="pad">
+            <Direction id="route-way" lines={way} order={21} />
+          </div>
+          {chosen.elevation && <Elevation profile={chosen.elevation} geometry={chosen.geometry} />}
           <Steps route={chosen} active={step} names={via.map((_, i) => nameOf(i))} onStep={setStep} />
           <div className="pad">
             <Button
@@ -255,34 +302,42 @@ function Planner({ onClose }: { onClose(): void }) {
   );
 }
 
+/** Roads are joined over a border, but nobody has said that it may be crossed there. */
+function Border({ from, to, checkpoint }: { from: string; to: string; checkpoint: boolean }) {
+  const t = useT();
+  const lang = useLang();
+  const info = useWorld();
+  const name = (id: string) => nameIn(info?.members.find((m) => m.id === id)?.names, lang, id);
+  return (
+    <Note tone={checkpoint ? undefined : 'warning'}>
+      <b>{t.world.crossing(name(from), name(to))}</b>. {checkpoint ? t.world.checkpoint : t.world.noCheckpoint}
+    </Note>
+  );
+}
+
 function OffRoad({ index, metres }: { index: number; metres: number }) {
   const t = useT();
   const f = useFormat();
   return <Note tone="warning">{t.route.offRoad(letter(index), f.distance(metres))}</Note>;
 }
 
-function AvoidList({ value, foot }: { value: Avoid[]; foot: boolean }) {
+function AvoidList({ value, profile }: { value: Avoid[]; profile: Profile }) {
   const t = useT();
   return (
     <div className="section">
       <h3>{t.route.avoid}</h3>
       <div className="tiles" role="group" aria-label={t.route.avoid}>
         {AVOID.map((a) => {
+          const possible = avoidable(profile, [a]).length > 0;
           const on = value.includes(a);
           return (
-            <button
+            <ToggleTile
               key={a}
-              type="button"
-              role="switch"
-              className="tile"
-              aria-checked={on}
-              // Nobody walks along a motorway anyway.
-              disabled={foot && a === 'motorway'}
-              onClick={() => refine({ avoid: on ? value.filter((x) => x !== a) : [...value, a], alt: 0 })}
-            >
-              {t.route[a]}
-              {on && <Check size={16} aria-hidden />}
-            </button>
+              label={t.route[a]}
+              checked={on && possible}
+              disabled={!possible}
+              onChange={() => refine({ avoid: on ? value.filter((x) => x !== a) : [...value, a], alt: 0 })}
+            />
           );
         })}
       </div>

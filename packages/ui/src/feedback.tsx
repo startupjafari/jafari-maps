@@ -10,34 +10,51 @@ interface DialogProps {
   children: ReactNode;
   /** alertdialog for questions that must be answered. */
   alert?: boolean;
+  /** Only a button inside closes it: for what is shown once and must be kept. */
+  locked?: boolean;
+  /** A large window of a constant height; only its content scrolls. */
+  wide?: boolean;
+  /** Stays in sight between the title and the content. */
+  bar?: ReactNode;
 }
 
+const FOCUSABLE = 'button:not(:disabled), a[href], input:not(:disabled), [tabindex]';
+
 /** Modal on the native <dialog>: focus trap, inert page and Escape come from the browser. */
-export function Dialog({ title, closeLabel, onClose, children, alert }: DialogProps) {
+export function Dialog({ title, closeLabel, onClose, children, alert, locked, wide, bar }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
     const d = ref.current;
     const back = document.activeElement;
+    // What was around it: the dialog may have deleted the row it was opened from.
+    const around: Element[] = [];
+    for (let e = back?.parentElement; e && e !== document.body; e = e.parentElement) around.push(e);
     if (d && !d.open) d.showModal();
     return () => {
       d?.close();
-      if (back instanceof HTMLElement && back.isConnected) back.focus();
+      if (back instanceof HTMLElement && back.isConnected) return back.focus();
+      const near = around.find((e) => e.isConnected && e.querySelector(FOCUSABLE));
+      near?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
     };
   }, []);
   return (
     <dialog
       ref={ref}
-      className="jm-dialog"
+      className={wide ? 'jm-dialog jm-dialog--wide' : 'jm-dialog'}
       role={alert ? 'alertdialog' : undefined}
       aria-labelledby={id}
       onCancel={(e) => {
+        // A file picker closed without a choice sends "cancel" up to here.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        if (!locked) onClose();
       }}
+      // Chrome lets a second Escape through even when the first was refused.
+      onClose={(e) => locked && e.currentTarget.isConnected && e.currentTarget.showModal()}
       onKeyDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => {
-        if (e.target !== e.currentTarget) return;
+        if (locked || e.target !== e.currentTarget) return;
         const r = e.currentTarget.getBoundingClientRect();
         if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onClose();
       }}
@@ -46,8 +63,9 @@ export function Dialog({ title, closeLabel, onClose, children, alert }: DialogPr
         <h2 id={id} className="jm-dialog__title">
           {title}
         </h2>
-        <IconButton label={closeLabel} icon={X} onClick={onClose} />
+        {!locked && <IconButton label={closeLabel} icon={X} onClick={onClose} />}
       </div>
+      {bar}
       <div className="jm-dialog__body">{children}</div>
     </dialog>
   );
@@ -61,9 +79,11 @@ interface ConfirmProps {
   /** May be async: the button shows progress and the dialog stays until it settles. */
   onConfirm(): void | Promise<void>;
   onClose(): void;
+  /** The action can be undone: no red button. */
+  safe?: boolean;
 }
 
-export function ConfirmDialog({ title, text, confirm, cancel, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmDialog({ title, text, confirm, cancel, onConfirm, onClose, safe }: ConfirmProps) {
   const [busy, setBusy] = useState(false);
   return (
     <Dialog title={title} closeLabel={cancel} onClose={onClose} alert>
@@ -73,7 +93,7 @@ export function ConfirmDialog({ title, text, confirm, cancel, onConfirm, onClose
           {cancel}
         </Button>
         <Button
-          variant="danger"
+          variant={safe ? 'primary' : 'danger'}
           loading={busy}
           onClick={async () => {
             setBusy(true);
@@ -141,7 +161,8 @@ const setToasts = (t: readonly ToastItem[]) => {
   toastSubs.forEach((f) => f());
 };
 
-export function toast(text: string, o: { tone?: 'info' | 'error'; action?: ToastItem['action'] } = {}) {
+/** Returns the way to take the message away before its time. */
+export function toast(text: string, o: { tone?: 'info' | 'error'; action?: ToastItem['action'] } = {}): () => void {
   const id = nextToast++;
   setToasts([...toasts.filter((t) => t.text !== text).slice(-2), { id, text, tone: o.tone ?? 'info', action: o.action }]);
   // Never under the pointer or the focus: someone may be about to press "Undo".
@@ -150,6 +171,7 @@ export function toast(text: string, o: { tone?: 'info' | 'error'; action?: Toast
     else setToasts(toasts.filter((t) => t.id !== id));
   };
   setTimeout(expire, o.action ? 20_000 : o.tone === 'error' ? 8000 : 4000);
+  return () => setToasts(toasts.filter((t) => t.id !== id));
 }
 
 export function Toaster({ closeLabel }: { closeLabel: string }) {
@@ -215,6 +237,14 @@ export function TooltipLayer() {
         const above = r.top - t.height - 6;
         tip.style.left = `${x}px`;
         tip.style.top = `${above > 4 ? above : r.bottom + 6}px`;
+        // In a column of buttons a tip above would cover the next one: it stands beside.
+        const over = document.elementFromPoint(r.left + r.width / 2, r.top - 8)?.closest('[data-tip]');
+        const under = document.elementFromPoint(r.left + r.width / 2, r.bottom + 8)?.closest('[data-tip]');
+        if ((over && over !== el) || (above <= 4 && under && under !== el) || el.closest('[data-tips="beside"]')) {
+          const left = r.left - t.width - 8;
+          tip.style.left = `${left > 4 ? left : r.right + 8}px`;
+          tip.style.top = `${r.top + (r.height - t.height) / 2}px`;
+        }
       }, wait);
     };
     const over = (e: PointerEvent) => e.pointerType === 'mouse' && show(e.target, 450);

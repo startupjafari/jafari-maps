@@ -1,0 +1,45 @@
+# Installed by install.sh, which sets the paths. Local changes belong into
+# `systemctl edit jafari-maps`: this file is replaced by updates.
+[Unit]
+Description=Jafari Maps server
+Documentation=file:/opt/jafari-maps/current/docs/INSTALL.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=jafari-maps
+Group=jafari-maps
+EnvironmentFile=/etc/jafari-maps/maps.env
+ExecStart=/opt/jafari-maps/current/bin/jmaps serve
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+UMask=0077
+LimitNOFILE=65536
+
+ReadWritePaths=/var/lib/jafari-maps
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

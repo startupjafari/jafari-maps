@@ -221,7 +221,7 @@ async fn web_application_is_served_from_a_directory() {
 }
 
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub struct Capture(pub Arc<Mutex<Vec<u8>>>);
 
 impl Write for Capture {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
@@ -234,7 +234,7 @@ impl Write for Capture {
 }
 
 /// Everything logged at the most talkative level by this process.
-fn captured_logs() -> &'static Capture {
+pub fn captured_logs() -> &'static Capture {
     static LOGS: OnceLock<Capture> = OnceLock::new();
     LOGS.get_or_init(|| {
         let logs = Capture::default();
@@ -264,6 +264,7 @@ async fn positions_and_queries_stay_out_of_logs_audit_and_metrics() {
         format!("/api/v1/reverse?lat={lat}&lon={lon}x"),
         "/api/v1/tiles/kz/1/4/11/7654321".to_owned(),
         "/api/v1/tiles/kz/1/14/11111/7777".to_owned(),
+        "/api/v1/terrain/kz/1/14/11111/7777".to_owned(),
         format!("/{word}/{lat}"),
     ] {
         let r = c.get(&path).await;
@@ -280,6 +281,10 @@ async fn positions_and_queries_stay_out_of_logs_audit_and_metrics() {
         json!({"profile": "car", "points": [at, at, word]}),
     ] {
         let r = c.post("/api/v1/route", body).await;
+        assert!(!contains(&r.body, word) && !contains(&r.body, "7654321"));
+    }
+    for body in [json!({"points": [at]}), json!({"points": [at, word]})] {
+        let r = c.post("/api/v1/elevation", body).await;
         assert!(!contains(&r.body, word) && !contains(&r.body, "7654321"));
     }
     let r = c
@@ -324,6 +329,22 @@ async fn metrics_are_not_public() {
     let s = TestServer::new().await;
     let mut proxied = s.client().header("x-forwarded-for", "198.51.100.1");
     assert_eq!(proxied.get("/metrics").await.status, 401);
+    // The name of another site that was pointed at this machine.
+    for (host, status) in [
+        ("rebound.example", 401),
+        ("rebound.example:8080", 401),
+        ("127.0.0.1", 200),
+        ("localhost:8080", 200),
+        ("[::1]:8080", 200),
+    ] {
+        let mut r = s.client().request("GET", "/metrics", "", vec![]);
+        r.headers_mut().insert("host", host.parse().unwrap());
+        let io = tokio::net::TcpStream::connect(s.handle.addr())
+            .await
+            .unwrap();
+        let r = super::client::exchange(io, r).await;
+        assert_eq!(r.status, status, "{host}");
+    }
     let s = TestServer::with(|_, c| c.metrics_token = Some("m3tr1cs".into())).await;
     assert_eq!(s.client().get("/metrics").await.status, 401);
     assert_eq!(s.client().bearer("wrong").get("/metrics").await.status, 401);

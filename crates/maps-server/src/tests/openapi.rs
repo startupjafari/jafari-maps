@@ -42,7 +42,7 @@ fn openapi_matches_router() {
     let yaml = include_str!("../../../../docs/openapi.yaml");
     let mut documented = operations(yaml);
     for r in routes() {
-        let key = (r.method.to_string(), r.path.to_owned());
+        let key = (r.method.to_string(), r.path.replace("{*", "{"));
         let text = documented
             .remove(&key)
             .unwrap_or_else(|| panic!("{key:?} is not in docs/openapi.yaml"));
@@ -51,7 +51,7 @@ fn openapi_matches_router() {
         let (session, api_key, anonymous) = match r.access {
             Access::Open => (false, false, true),
             Access::Map { .. } => (true, true, true),
-            Access::User(_) => (true, false, false),
+            Access::User(_) | Access::Data { .. } => (true, false, false),
             Access::Org { .. } => (true, true, false),
         };
         if r.path != "/metrics" {
@@ -59,7 +59,8 @@ fn openapi_matches_router() {
             assert_eq!(has("apiKey: []"), api_key, "apiKey of {key:?}");
             assert_eq!(has("- {}") || has("security: []"), anonymous, "{key:?}");
         }
-        if let Access::User(role) | Access::Org { role, .. } = r.access {
+        if let Access::User(role) | Access::Org { role, .. } | Access::Data { role, .. } = r.access
+        {
             let line = format!("x-role: {}", role.name());
             assert!(has(&line), "{key:?} must have `{line}`");
         }

@@ -1,0 +1,25 @@
+# The server in a network that has no way out, whatever runs in it:
+#   docker compose -f compose.yml -f compose.airgap.yml up -d
+#
+# Docker does not publish ports of such a network. The host itself reaches
+# the server at MAPS_ADDRESS:9200; people come through a reverse proxy on the
+# host, see docs/INSTALL.md.
+services:
+  server:
+    environment:
+      JMAPS_MODE: air-gapped
+      # There is no way out: the server refuses to start with a gateway.
+      JMAPS_GATEWAY: ""
+      JMAPS_PUBLIC_URL: ${MAPS_PUBLIC_URL:-http://${MAPS_ADDRESS:-172.31.92.2}:9200}
+      JMAPS_TRUSTED_PROXIES: ${MAPS_TRUSTED_PROXIES:-172.31.92.1}
+    ports: !reset []
+    networks:
+      inside:
+        ipv4_address: ${MAPS_ADDRESS:-172.31.92.2}
+networks:
+  inside:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MAPS_SUBNET:-172.31.92.0/29}
+          gateway: ${MAPS_GATEWAY:-172.31.92.1}

@@ -2,11 +2,17 @@
 //! The byte layout is specified in `docs/GEOFORMAT.md`.
 
 pub mod codec;
+mod compact;
 pub mod container;
+mod entropy;
 pub mod features;
+mod points;
 pub mod raster;
+mod relief;
 pub mod tile;
 
+#[cfg(feature = "native")]
+pub use compact::Census;
 pub use container::{BlobReader, Container, FileKind};
 #[cfg(feature = "native")]
 pub use container::{BlobWriter, ContainerWriter};

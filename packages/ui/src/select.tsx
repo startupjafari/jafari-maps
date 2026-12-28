@@ -63,12 +63,18 @@ export function Select<T extends string>({ label, value, options, onChange, bare
       if (e.target instanceof Node && (list.current?.contains(e.target) || button.current?.contains(e.target))) return;
       setOpen(false);
     };
+    // The event of a scroll comes a frame later, maybe one from before the list was opened: only a button that has moved matters.
+    const at = button.current?.getBoundingClientRect();
+    const moved = (e: Event) => {
+      const now = button.current?.getBoundingClientRect();
+      if (!at || !now || Math.abs(now.top - at.top) > 1 || Math.abs(now.left - at.left) > 1) close(e);
+    };
     addEventListener('pointerdown', close, true);
-    addEventListener('scroll', close, true);
+    addEventListener('scroll', moved, true);
     addEventListener('resize', close);
     return () => {
       removeEventListener('pointerdown', close, true);
-      removeEventListener('scroll', close, true);
+      removeEventListener('scroll', moved, true);
       removeEventListener('resize', close);
     };
   }, [open]);

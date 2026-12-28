@@ -15,10 +15,15 @@ const middle = async (page: Page) => {
 };
 
 test('a click on a drawn place opens its card', async ({ page, request }) => {
-  // The biggest park near the centre is certainly labelled; its place comes from the search.
-  const res = await request.get('/api/v1/search?q=%D0%90%D0%BA%D0%B8%D0%BC%D0%B0%D1%82%20%D0%B3%D0%BE%D1%80%D0%BE%D0%B4%D0%B0%20%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B&lang=ru&lat=43.238&lon=76.945&limit=1');
-  const [hit] = (await res.json()).hits;
-  await ready(page, `#at=${hit.position[1]},${hit.position[0]},17`);
+  // A big public building is certainly labelled; its place comes from the search. The search refuses
+  // while it is overloaded or was asked too often from this address, and the click is what is tested here.
+  let hit: { position: [number, number] } | undefined;
+  await expect(async () => {
+    const res = await request.get('/api/v1/search?q=%D0%90%D0%BA%D0%B8%D0%BC%D0%B0%D1%82%20%D0%B3%D0%BE%D1%80%D0%BE%D0%B4%D0%B0%20%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B&lang=ru&lat=43.238&lon=76.945&limit=1');
+    expect(res.status(), await res.text()).toBe(200);
+    [hit] = (await res.json()).hits;
+  }).toPass({ intervals: [2000], timeout: 30_000 });
+  await ready(page, `#at=${hit!.position[1]},${hit!.position[0]},17`);
   await page.mouse.click(...(await middle(page)));
   await expect(sheet(page).getByRole('button', { name: 'В избранное' })).toBeVisible();
   expect(hash(page).get('o')).toMatch(/^[nwr]\d+$/);
@@ -54,15 +59,17 @@ test('keyboard focus brings a marker into view and moves no other', async ({ pag
   await expect(pin).toBeInViewport();
 });
 
-test('the globe and the tilt are drawn', async ({ page }) => {
-  await ready(page, '#at=48,67,2&p=view');
-  await page.waitForTimeout(1500);
-  const flat = await page.locator('#map canvas').screenshot();
-  await sheet(page).getByRole('radio', { name: 'Глобус' }).click();
-  await page.waitForTimeout(3000);
-  expect((await page.locator('#map canvas').screenshot()).equals(flat)).toBe(false);
-  await sheet(page).getByRole('radio', { name: 'Под углом' }).click();
-  await expect(sheet(page).getByRole('radio', { name: 'Под углом' })).toBeChecked();
+test('the map is a globe and is tilted by hand', async ({ page }) => {
+  await ready(page, '#at=48,67,2&p=about');
+  for (const gone of ['Глобус', 'Плоская', 'Под углом', 'Сейчас']) await expect(sheet(page).getByRole('radio', { name: gone })).toHaveCount(0);
+  const box = (await page.locator('#map').boundingBox())!;
+  const [x, y] = [box.x + box.width - 200, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x, y - 120, { steps: 6 });
+  await page.mouse.up({ button: 'right' });
+  // The fifth number of the address is the tilt.
+  await expect(page).toHaveURL(/#at=[^&]*,[^&]*,[^&]*,[^&]*,[1-9]/);
 });
 
 test.describe('touch', () => {

@@ -1,8 +1,10 @@
 //! `manifest.json`: what a dataset directory contains and where it is from.
 //! The layout is a contract, see `docs/ARCHITECTURE.md`.
 
+use crate::territory;
+use crate::topology::Extent;
 use anyhow::{Context, Result, bail, ensure};
-use geocore::{BBox, Class};
+use geocore::body::{Body, EARTH};
 use geoformat::features::FeatureFile;
 use geosource::pbf::Header;
 use geosource::registry::{self, Source};
@@ -19,6 +21,10 @@ pub struct Manifest {
     pub schema: u32,
     pub id: String,
     pub version: String,
+    /// Which body it is a map of, an id of [`geocore::body::BODIES`]. Absent:
+    /// the Earth, as in every manifest before other bodies were known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     /// By language: `kk`, `ru`, `en`.
     pub names: BTreeMap<String, String>,
     /// West, south, east, north in degrees.
@@ -79,14 +85,57 @@ impl Manifest {
         .to_string()
     }
 
-    fn check(&self) -> Result<()> {
+    /// `None`: a body this program does not know; [`Manifest::check`] refuses it.
+    pub fn body(&self) -> Option<&'static Body> {
+        match &self.body {
+            None => Some(&EARTH),
+            Some(id) => Body::by_id(id),
+        }
+    }
+
+    /// The source of the heights; of the best ones if there are several.
+    pub fn heights(&self) -> Option<&SourceRecord> {
+        self.all_heights().next()
+    }
+
+    pub fn all_heights(&self) -> impl Iterator<Item = &SourceRecord> {
+        let of = |s: &&SourceRecord| registry::HEIGHTS.contains(&s.id.as_str());
+        self.sources.iter().filter(of)
+    }
+
+    /// What [`read`] and [`write`] require; packages check it before unpacking.
+    pub fn check(&self) -> Result<()> {
         ensure!(self.schema == SCHEMA, "manifest schema {}", self.schema);
+        let body = self.body();
+        let body = body.with_context(|| format!("unknown body {:?}", self.body))?;
+        let earth = body.id == EARTH.id;
+        // Countries, roads and the map of the whole world are of the Earth.
+        if !earth {
+            ensure!(
+                ![territory::BASE, territory::WORLD].contains(&self.id.as_str()),
+                "{:?} is a name of the Earth",
+                self.id
+            );
+            for name in OF_EARTH {
+                ensure!(
+                    !self.files.contains_key(name),
+                    "{name} in a dataset of {}",
+                    body.id
+                );
+            }
+        }
         ensure!(!self.sources.is_empty(), "a dataset without sources");
         for s in &self.sources {
             let known = registry::source(&s.id)
                 .with_context(|| format!("source {:?} has no license record", s.id))?;
+            // Files of some sources have terms of their own, one by one.
+            let license = if known.license == registry::PER_FILE {
+                registry::terms(&s.license).is_some()
+            } else {
+                known.license == s.license
+            };
             ensure!(
-                known.license == s.license && !s.attribution.is_empty(),
+                license && !s.attribution.is_empty(),
                 "wrong license for source {:?}",
                 s.id
             );
@@ -101,12 +150,23 @@ impl Manifest {
                 "file name {name:?}"
             );
         }
+        // The heights of other bodies are a layer that names its source.
+        ensure!(
+            !earth || !self.files.contains_key(TERRAIN) || self.heights().is_some(),
+            "{TERRAIN} without a source of heights"
+        );
         let b = self.bbox;
         ensure!(b[0] < b[2] && b[1] < b[3], "bounding box {b:?}");
         ensure!(self.min_zoom <= self.max_zoom, "zoom range");
         Ok(())
     }
 }
+
+/// Files that make no sense on another body.
+const OF_EARTH: [&str; 3] = [territory::FILE, crate::world::Lands::FILE, "graph.jgf"];
+
+/// Heights in a dataset; [`Manifest::check`] ties the file to its source.
+pub const TERRAIN: &str = "terrain.jgf";
 
 /// Records size and hash of `names` in `dir`, keeping the other records.
 /// Call it after each file is built.
@@ -119,9 +179,11 @@ pub fn add_files(manifest: &mut Manifest, dir: &Path, names: &[&str]) -> Result<
     Ok(())
 }
 
-fn record(path: &Path) -> Result<FileRecord> {
+/// Size and sum of a file.
+pub fn record(path: &Path) -> Result<FileRecord> {
     let mut h = blake3::Hasher::new();
-    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file =
+        geosource::patient::open(path).with_context(|| format!("opening {}", path.display()))?;
     let bytes = std::io::copy(
         &mut std::io::BufReader::with_capacity(1 << 20, file),
         &mut h,
@@ -163,6 +225,58 @@ pub fn verify(dir: &Path) -> Result<Manifest> {
     Ok(m)
 }
 
+/// Takes the finished heights of the dataset in `from` into the directory
+/// `target`, checked against the manifest there: what is damaged must not be
+/// signed anew here. Returns the records of their sources, the best one first.
+pub fn take_terrain(from: &Path, target: &Path) -> Result<Vec<SourceRecord>> {
+    let m = read(from)?;
+    let (Some(file), Some(_)) = (m.files.get(TERRAIN), m.heights()) else {
+        bail!("{}: no {TERRAIN} in this dataset", from.display());
+    };
+    let old = from.join(TERRAIN);
+    std::fs::create_dir_all(target)?;
+    // Published files never change, so two versions may share one. Under
+    // a temporary name first: the target may exist.
+    let tmp = tempfile::tempdir_in(target)?;
+    let new = tmp.path().join(TERRAIN);
+    if std::fs::hard_link(&old, &new).is_err() {
+        std::fs::copy(&old, &new)?;
+    }
+    ensure!(
+        record(&new)? == *file,
+        "{}: {TERRAIN} differs from its manifest",
+        from.display()
+    );
+    std::fs::rename(&new, target.join(TERRAIN))?;
+    Ok(m.all_heights().cloned().collect())
+}
+
+/// Takes the finished heights of the newest other version of the region:
+/// they do not depend on the map. `wanted` is the version of the source, if it
+/// matters. Returns the records of the sources for the new manifest, or none.
+pub fn reuse_terrain(
+    region_dir: &Path,
+    version: &str,
+    wanted: Option<&str>,
+) -> Result<Vec<SourceRecord>> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(region_dir)? {
+        let dir = e?.path();
+        let Ok(m) = read(&dir) else { continue };
+        if let (true, Some(source)) = (m.files.contains_key(TERRAIN), m.heights())
+            && m.version != version
+            && wanted.is_none_or(|w| w == source.version)
+        {
+            found.push((m.version, dir));
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    // Damaged ones are passed over.
+    let take =
+        |(_, dir): (_, std::path::PathBuf)| take_terrain(&dir, &region_dir.join(version)).ok();
+    Ok(found.into_iter().find_map(take).unwrap_or_default())
+}
+
 /// Makes `version` the current one of `<datasets>/<region>`.
 pub fn set_current(region_dir: &Path, version: &str) -> Result<()> {
     read(&region_dir.join(version))?;
@@ -185,31 +299,21 @@ fn replace(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Box of the dataset: of its complete country borders, or of everything.
+/// Box of the dataset: of its country borders, or of everything.
 pub fn data_bbox(features: &Path) -> Result<[f64; 4]> {
     let f = FeatureFile::open(features)?;
-    let (all, country) = (0..f.block_count()?)
+    let extent = (0..f.block_count()?)
         .into_par_iter()
-        .map(|i| -> Result<(BBox, BBox)> {
-            let mut r = (BBox::EMPTY, BBox::EMPTY);
-            for x in f.block(i)? {
-                let b = x.geometry.bbox();
-                r.0.union(&b);
-                if x.class == Class::COUNTRY_BORDER {
-                    r.1.union(&b);
-                }
-            }
-            Ok(r)
+        .map(|i| -> Result<Extent> {
+            let mut e = Extent::default();
+            e.add(&f.block(i)?);
+            Ok(e)
         })
-        .try_reduce(
-            || (BBox::EMPTY, BBox::EMPTY),
-            |mut a, b| {
-                a.0.union(&b.0);
-                a.1.union(&b.1);
-                Ok(a)
-            },
-        )?;
-    let b = if country.is_empty() { all } else { country };
+        .try_reduce(Extent::default, |mut a, b| {
+            a.merge(b);
+            Ok(a)
+        })?;
+    let b = extent.bbox();
     ensure!(!b.is_empty(), "the feature file is empty");
     Ok([
         b.min.lon_deg(),
@@ -227,7 +331,8 @@ pub fn now() -> String {
     rfc3339(secs)
 }
 
-fn rfc3339(secs: u64) -> String {
+/// Seconds since 1970 as RFC 3339, UTC.
+pub fn rfc3339(secs: u64) -> String {
     // Days to a civil date, counted from 1 March 0000 so that the leap day
     // comes last (Hinnant, "chrono-compatible low-level date algorithms").
     let z = secs / 86_400 + 719_468;
@@ -255,6 +360,7 @@ mod tests {
             schema: SCHEMA,
             id: "kazakhstan".into(),
             version: "261221".into(),
+            body: None,
             names: [("kk".into(), "Қазақстан".into())].into(),
             bbox: [46.4, 40.5, 87.3, 55.5],
             min_zoom: 0,
@@ -291,6 +397,12 @@ mod tests {
         let mut bad = sample();
         bad.sources[0].license = "MIT".into();
         assert!(write(&d, &bad).is_err());
+        // A source with a license for every file needs one that we know.
+        let mut own = sample();
+        own.sources[0] = SourceRecord::new(&registry::OPENADDRESSES, "261221", None);
+        assert!(write(&d, &own).is_err());
+        own.sources[0].license = "CC0-1.0".into();
+        write(&d, &own).unwrap();
         bad.sources[0].id = "unknown".into();
         assert!(write(&d, &bad).is_err());
         bad = sample();
@@ -302,5 +414,67 @@ mod tests {
             },
         );
         assert!(write(&d, &bad).is_err());
+    }
+
+    #[test]
+    fn a_body_is_known_or_refused() {
+        let m = sample();
+        assert_eq!(m.body(), Some(&EARTH));
+        // Nothing changes in manifests of the Earth.
+        assert!(!serde_json::to_string(&m).unwrap().contains("body"));
+
+        let mut moon = sample();
+        moon.body = Some("moon".into());
+        moon.check().unwrap();
+        assert_eq!(moon.body(), Some(&geocore::body::MOON));
+        let text = serde_json::to_string(&moon).unwrap();
+        assert_eq!(serde_json::from_str::<Manifest>(&text).unwrap(), moon);
+        let file = || FileRecord {
+            bytes: 0,
+            blake3: String::new(),
+        };
+        moon.files.insert(TERRAIN.into(), file());
+        moon.check().unwrap();
+        moon.files.insert("graph.jgf".into(), file());
+        assert!(moon.check().is_err());
+        moon.files.remove("graph.jgf");
+        moon.id = "world-base".into();
+        assert!(moon.check().is_err());
+        moon.id = "moon".into();
+        for bad in ["", "Moon", "cheese"] {
+            moon.body = Some(bad.into());
+            assert!(moon.check().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn terrain_moves_to_a_new_version_with_its_source() {
+        let root = tempfile::tempdir().unwrap();
+        let region = root.path();
+        let dem = SourceRecord::new(&registry::COPERNICUS_DEM, "220509", None);
+        let version = |v: &str, body: &[u8]| {
+            let d = region.join(v);
+            std::fs::create_dir(&d).unwrap();
+            std::fs::write(d.join(TERRAIN), body).unwrap();
+            let mut m = sample();
+            m.version = v.into();
+            add_files(&mut m, &d, &[TERRAIN]).unwrap();
+            assert!(write(&d, &m).is_err(), "heights without their source");
+            m.sources.push(dem.clone());
+            write(&d, &m).unwrap();
+        };
+        version("261201", b"older");
+        version("261221", b"newer");
+        let got = reuse_terrain(region, "270101", Some("220509")).unwrap();
+        assert_eq!(got, std::slice::from_ref(&dem));
+        let new = region.join("270101").join(TERRAIN);
+        assert_eq!(std::fs::read(&new).unwrap(), b"newer");
+        let got = reuse_terrain(region, "270101", Some("300101")).unwrap();
+        assert!(got.is_empty());
+        // A damaged file is passed over.
+        std::fs::remove_file(region.join("261221").join(TERRAIN)).unwrap();
+        std::fs::write(region.join("261221").join(TERRAIN), b"newez").unwrap();
+        assert_eq!(reuse_terrain(region, "270101", None).unwrap(), [dem]);
+        assert_eq!(std::fs::read(&new).unwrap(), b"older");
     }
 }

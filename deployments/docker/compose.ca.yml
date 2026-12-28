@@ -1,0 +1,10 @@
+# A certificate authority of the organization, for https to addresses of
+# MAPS_INTERNAL_NET: sources and the Data Hub.
+#   MAPS_CA=/etc/jafari-maps/ca.crt docker compose -f compose.yml -f compose.ca.yml up -d
+# After the file changed: docker compose … up -d --force-recreate server
+services:
+  server:
+    environment:
+      JMAPS_INTERNAL_CA: /run/ca.crt
+    volumes:
+      - ${MAPS_CA:?set MAPS_CA to a PEM file with the certificate authority}:/run/ca.crt:ro

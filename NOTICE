@@ -7,4 +7,67 @@ The license covers the source code only. Map data built from OpenStreetMap is
 © OpenStreetMap contributors and is available under the Open Database License
 (ODbL) 1.0: https://www.openstreetmap.org/copyright
 
+Heights (terrain.jgf and everything derived from it) are
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
+and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
+ESA; all rights reserved.
+The organisations in charge of the Copernicus programme by law or by delegation
+do not incur any liability for any use of the Copernicus WorldDEM-30.
+
+Detailed heights of the world overview may also be
+produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence
+and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
+ESA; all rights reserved.
+The organisations in charge of the Copernicus programme by law or by delegation
+do not incur any liability for any use of the Copernicus WorldDEM™-90.
+
+Heights of the world overview: NOAA National Centers for Environmental
+Information, ETOPO 2022 15 Arc-Second Global Relief Model (CC0 1.0),
+https://doi.org/10.25921/fd45-gt74; changed: water has its surface.
+
+Maps that were merged with other sources (see fusion.json of a dataset and
+docs/GEOFUSION.md) also contain:
+Overture Maps Foundation, overturemaps.org: places of Meta, Microsoft and
+others (CDLA-Permissive-2.0), of AllThePlaces (CC0-1.0), and of Foursquare:
+Copyright 2024 Foursquare Labs, Inc. All rights reserved. Licensed under the
+Apache License, Version 2.0; changed: selected, merged, reformatted.
+Contains data of GeoNames (extra-geonames.jgf, search-geonames.jgf), CC BY 4.0,
+https://www.geonames.org; changed: selected and reformatted.
+
+Kazakh names of countries and cities (crates/geosource/data/cldr): Unicode CLDR,
+Unicode License v3, copyright and permission notice in the LICENSE file there.
+Parts of the world that Jafari Nano knows (apps/web/src/features/nano/regions.ts):
+Natural Earth 5.1 (public domain), names also of Wikidata (CC0 1.0). Time zones
+of countries (apps/web/src/lib/zones.ts): tz database (public domain).
+Kazakh names of cities (crates/geobuild/data/cities-kk.tsv): © OpenStreetMap
+contributors, ODbL 1.0, not covered by the license of the source code.
+
+Open data layers are downloaded by an installation or arrive in packages; none
+of them is part of the source code. Their licenses and credits are in
+docs/SOURCES.md and are shown with every layer. Samples of answers in
+crates/dataengine/tests/data keep the licenses of their sources (see the
+README there).
+
+Small pictures of the map themes (apps/web/src/features/view/previews): © OpenStreetMap
+contributors, Overture Maps Foundation, Copernicus WorldDEM-30 as above;
+satellite.webp also NASA Earth Observatory (Blue Marble).
+
+The hexagonal grid (crates/hexgrid) is an own implementation compatible with H3.
+Its tables (crates/hexgrid/src/tables.rs) and samples of test files
+(crates/hexgrid/tests/data) are taken from uber/h3 v4.6.0,
+https://github.com/uber/h3, Copyright 2017-2021 Uber Technologies, Inc., Apache
+License, Version 2.0; changed: other coordinates, selected and reformatted.
+
+Stars of the sky (packages/maps-sdk/src/stars.ts): USNO Bright Star Catalog,
+N. Zacharias et al. 2022, AJ 164, 36, https://doi.org/10.3847/1538-3881/ac686d,
+CC BY 4.0; changed: positions brought to 2025, rounded and packed.
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.
+
+Voice of Jafari Nano (optional, not part of this repository; see deploy/voice/LICENSES.md):
+Kazakh voice: KazakhTTS2, ISSAI, Nazarbayev University, CC BY 4.0.
+Speech recognition: GigaAM Multilingual v2, Copyright (c) 2026 Giga, MIT; parts of its encoder: Xiaomi Corp., Daniel Povey, Zengwei Yao, Apache-2.0.
+Names of places in deploy/voice/words/names.tsv: Wikidata, CC0.
+
+Base of knowledge of Jafari Nano (optional data, not part of this repository; built by tools/know):
+Facts: Wikidata, CC0. Articles: Wikipedia, CC BY-SA 4.0, its authors, from the ZIM files of Kiwix; quoted unchanged under the title of the article.

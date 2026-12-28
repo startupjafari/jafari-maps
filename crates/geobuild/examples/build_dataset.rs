@@ -28,6 +28,7 @@ fn main() -> anyhow::Result<()> {
         schema: manifest::SCHEMA,
         id: region.clone(),
         version: version.clone(),
+        body: None,
         names: ["kk", "ru", "en"]
             .into_iter()
             .zip(known.names)
@@ -54,6 +55,7 @@ fn main() -> anyhow::Result<()> {
         max_zoom: m.max_zoom,
         world: Some(world),
         meta: m.meta(),
+        ..Default::default()
     };
     let stats = geobuild::build_tiles(&features, &dir.join("tiles.jgf"), &opts, &progress)?;
     println!("{}", serde_json::to_string_pretty(&stats)?);

@@ -9,13 +9,15 @@ const STEP: u64 = 16;
 pub struct TableWriter {
     pub offsets: Vec<u64>,
     pub data: Vec<u8>,
+    /// Bytes of records that are no longer in `data`.
+    pub start: u64,
     count: u64,
 }
 
 impl TableWriter {
     pub fn push(&mut self, record: &[u8]) {
         if self.count.is_multiple_of(STEP) {
-            self.offsets.push(self.data.len() as u64);
+            self.offsets.push(self.start + self.data.len() as u64);
         }
         self.count += 1;
         varint::put_bytes(&mut self.data, record);
@@ -29,6 +31,18 @@ pub struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
+    /// Where record `i` begins, nearly: up to fifteen others come before it.
+    /// `None` when there is no such record.
+    pub fn near(&self, i: u64) -> Option<&'a [u8]> {
+        let at = self.offsets.get(usize::try_from(i / STEP).ok()?)?;
+        self.data.get(usize::try_from(*at).ok()?..)
+    }
+
+    /// The index entry that leads to record `i`.
+    pub fn entry(i: u64) -> usize {
+        usize::try_from(i / STEP).unwrap_or(usize::MAX)
+    }
+
     pub fn get(&self, i: u64) -> Result<&'a [u8], Corrupt> {
         self.from(i)?.next().ok_or(Corrupt("record number"))?
     }

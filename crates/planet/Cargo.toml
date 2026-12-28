@@ -1,0 +1,38 @@
+[package]
+name = "planet"
+description = "Open data of the Moon and other bodies: loading, checking, turning into datasets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+crc32fast.workspace = true
+csv.workspace = true
+geobuild.workspace = true
+geocore.workspace = true
+geoformat.workspace = true
+geosearch.workspace = true
+geosource.workspace = true
+quick-xml.workspace = true
+flate2.workspace = true
+rayon.workspace = true
+tempfile.workspace = true
+# LZW of TIFF (MIT or Apache-2.0).
+weezl = "0.2"
+# Pictures (MIT or Apache-2.0) with the library of Google (BSD-3-Clause).
+webp = { version = "0.3", default-features = false }
+zstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tilepack.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

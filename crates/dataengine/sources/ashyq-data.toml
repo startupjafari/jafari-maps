@@ -1,0 +1,34 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "ashyq-data"
+readiness = "unavailable"
+group = "other"
+theme = "statistics"
+color = "#5f3dc4"
+icon = "database"
+shape = "point"
+kind = "reference"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Ashyq Data порталы"
+ru = "Портал Ashyq Data"
+en = "Ashyq Data portal"
+
+[reason]
+kk = "Беттер тек JavaScript арқылы ашылады; құжатталған API мен лицензия табылмады."
+ru = "Страницы открываются только через JavaScript; документированного API и лицензии найти не удалось."
+en = "The pages open only with JavaScript; no documented API and no license could be found."
+
+[license]
+id = "LicenseRef-not-specified"
+attribution = "ashyq.data.gov.kz"
+url = "https://ashyq.data.gov.kz/"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

@@ -1,5 +1,9 @@
 //! Quality and speed of an index:
-//! `evaluate INDEX tests/data/queries.tsv [FEATURES]`.
+//! `evaluate INDEX tests/data/queries.tsv [FEATURES] [--quick]`; quick leaves
+//! out the beginnings of queries.
+//!
+//! An expected answer is an id, or `@latitude,longitude~metres` for a
+//! crossing, a coordinate or a postcode that near to the point.
 //!
 //! With FEATURES it also asks for the address of every 500th building with a
 //! house number and expects that very building.
@@ -35,21 +39,36 @@ impl Score {
     }
 }
 
+/// Whether the hit is one of the expected ones.
+fn right(h: &Hit, expected: &HashSet<&str>) -> bool {
+    let point = h.name.contains(" / ") || matches!(h.class.as_str(), "coordinate" | "postcode");
+    let near = |e: &&str| -> Option<bool> {
+        let (at, metres) = e.strip_prefix('@')?.split_once('~')?;
+        let (lat, lon) = at.split_once(',')?;
+        let want = Coord::from_degrees(lon.parse().ok()?, lat.parse().ok()?);
+        let got = Coord::from_degrees(h.position[0], h.position[1]);
+        Some(geocore::geodesy::haversine(want, got) <= metres.parse().ok()?)
+    };
+    expected.contains(h.id.as_str()) || point && expected.iter().any(|e| near(e).unwrap_or(false))
+}
+
 fn times(name: &str, mut t: Vec<Duration>) {
     t.sort();
     let at = |p: usize| t[(t.len() - 1) * p / 100].as_secs_f64() * 1e3;
     println!(
-        "{name}: {} requests, median {:.2} ms, p90 {:.2}, p99 {:.2}, max {:.2}",
+        "{name}: {} requests, median {:.2} ms, p95 {:.2}, p99 {:.2}, max {:.2}",
         t.len(),
         at(50),
-        at(90),
+        at(95),
         at(99),
         at(100)
     );
 }
 
 fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let quick = args.iter().any(|a| a == "--quick");
+    args.retain(|a| a != "--quick");
     let [path, queries, rest @ ..] = &args[..] else {
         anyhow::bail!("usage: evaluate INDEX QUERIES [FEATURES]");
     };
@@ -63,7 +82,9 @@ fn main() -> anyhow::Result<()> {
         let [group, q, lang, point, ids] = f[..] else {
             anyhow::bail!("bad line: {line}");
         };
-        let expected: HashSet<&str> = ids.split(',').collect();
+        let expected: HashSet<&str> = ids
+            .split(if ids.starts_with('@') { ';' } else { ',' })
+            .collect();
         let from = point
             .split_once(',')
             .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
@@ -88,11 +109,11 @@ fn main() -> anyhow::Result<()> {
             Ok(hits)
         };
         // As typed: every beginning of the query.
-        for (i, _) in q.char_indices().skip(1).filter(|_| all.n < 250) {
+        for (i, _) in q.char_indices().skip(1).filter(|_| all.n < 250 && !quick) {
             ask(&q[..i], &mut typed)?;
         }
         let hits = ask(q, &mut full)?;
-        let rank = hits.iter().position(|h| expected.contains(h.id.as_str()));
+        let rank = hits.iter().position(|h| right(h, &expected));
         groups.entry(group).or_default().add(rank);
         all.add(rank);
         if rank != Some(0) {
@@ -112,7 +133,9 @@ fn main() -> anyhow::Result<()> {
     groups.iter().for_each(|(g, s)| s.print(g));
     all.print("all");
     times("full queries", full);
-    times("while typing", typed);
+    if !typed.is_empty() {
+        times("while typing", typed);
+    }
 
     if let Some(path) = rest.first() {
         let file = geoformat::features::FeatureFile::open(path.as_ref())?;

@@ -1,0 +1,62 @@
+# Uses only what the server really exports, see crates/maps-server/src/metrics.rs.
+groups:
+  - name: jafari-maps
+    rules:
+      - record: jmaps:http_errors:ratio5m
+        expr: >
+          sum by (job) (rate(jmaps_http_requests_total{status=~"5.."}[5m]))
+          / sum by (job) (rate(jmaps_http_requests_total[5m]))
+      - record: jmaps:http_seconds:p95_5m
+        expr: >
+          histogram_quantile(0.95,
+            sum by (job, route, le) (rate(jmaps_http_request_seconds_bucket[5m])))
+
+      - alert: MapsDown
+        expr: up{job="jafari-maps"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Сервер карт {{ $labels.instance }} не отвечает"
+      - alert: MapsNoDataset
+        expr: up{job="jafari-maps"} == 1 unless on (job, instance) jmaps_dataset_info
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Сервер {{ $labels.instance }} работает без карты"
+      - alert: MapsErrors
+        expr: jmaps:http_errors:ratio5m > 0.02
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Ошибками заканчивается {{ $value | humanizePercentage }} запросов"
+      - alert: MapsOverloaded
+        # 503 is what search and routing answer when their queue is full.
+        expr: sum by (job, route) (rate(jmaps_http_requests_total{status="503"}[5m])) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Не хватает мощности: {{ $labels.route }}"
+      - alert: MapsSlow
+        # The bounds of the histogram are 1 and 5 seconds.
+        expr: jmaps:http_seconds:p95_5m{route=~"/api/v1/(search|reverse|route)"} > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.route }}: каждый двадцатый ответ дольше {{ $value | humanizeDuration }}"
+      - alert: MapsConnectionsRefused
+        expr: increase(jmaps_rejected_connections_total[10m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Достигнут предел соединений"
+      - alert: MapsDirectoryErrors
+        # LDAP: after an hour of silence its people are signed out.
+        expr: increase(jmaps_directory_errors_total[15m]) > 3
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Каталог LDAP не отвечает или отвечает ошибкой"
+      - alert: MapsPasswordGuessing
+        expr: increase(jmaps_login_failures_total[10m]) > 50
+        labels: { severity: warning }
+        annotations:
+          summary: "Много неудачных входов: {{ $value | humanize }} за 10 минут"

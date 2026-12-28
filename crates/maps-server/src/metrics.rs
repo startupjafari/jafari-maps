@@ -17,11 +17,21 @@ struct Timing {
 }
 
 #[derive(Default)]
+struct SourceRuns {
+    /// The newest run that is counted.
+    last: i64,
+    ends: BTreeMap<&'static str, u64>,
+}
+
+#[derive(Default)]
 pub struct Metrics {
     requests: Mutex<BTreeMap<(&'static str, String, u16), u64>>,
     timings: Mutex<BTreeMap<String, Timing>>,
+    /// Finished runs of sources by how they ended.
+    sources: Mutex<BTreeMap<String, SourceRuns>>,
     pub login_failures: AtomicU64,
     pub rate_limited: AtomicU64,
+    pub directory_errors: AtomicU64,
     pub rejected_connections: AtomicU64,
 }
 
@@ -31,6 +41,19 @@ fn method_label(m: &axum::http::Method) -> &'static str {
         .into_iter()
         .find(|x| *x == m.as_str())
         .unwrap_or("other")
+}
+
+/// `None` while it is not over.
+fn run_end(s: dataengine::RunState) -> Option<&'static str> {
+    use dataengine::RunState as S;
+    match s {
+        S::Queued | S::Running => None,
+        S::Done => Some("done"),
+        S::Unchanged => Some("unchanged"),
+        S::Failed => Some("failed"),
+        S::Rejected => Some("rejected"),
+        S::Cancelled => Some("cancelled"),
+    }
 }
 
 impl Metrics {
@@ -54,6 +77,93 @@ impl Metrics {
                 t.buckets[i] += 1;
             }
         }
+    }
+
+    /// Counts runs that ended since the last call. `runs` reads the newest
+    /// ones and is called only when there is something new.
+    pub fn count_runs(
+        &self,
+        source: &str,
+        newest: &dataengine::Run,
+        since: i64,
+        runs: impl FnOnce() -> Vec<dataengine::Run>,
+    ) {
+        let mut all = self.sources.lock().unwrap_or_else(|e| e.into_inner());
+        let known = all.entry(source.to_owned()).or_default();
+        if newest.id <= known.last {
+            return;
+        }
+        let mut list = runs();
+        list.sort_by_key(|r| r.id);
+        for r in list {
+            if r.id <= known.last {
+                continue;
+            }
+            let Some(end) = run_end(r.state) else { break };
+            known.last = r.id;
+            if r.started >= since {
+                *known.ends.entry(end).or_default() += 1;
+            }
+        }
+    }
+
+    /// State of the sources; ids are `[a-z0-9-]`.
+    pub fn render_sources(&self, list: &[std::sync::Arc<dataengine::SourceState>]) -> String {
+        let mut o = String::new();
+        let name = "jmaps_source_runs_total";
+        let _ = writeln!(
+            o,
+            "# HELP {name} Finished runs of a source.\n# TYPE {name} counter"
+        );
+        for (id, r) in self
+            .sources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            for (end, n) in &r.ends {
+                let _ = writeln!(o, "{name}{{source=\"{id}\",state=\"{end}\"}} {n}");
+            }
+        }
+        let now = crate::store::now();
+        type Value = fn(&dataengine::SourceState, i64) -> Option<i64>;
+        let gauges: [(&str, &str, Value); 4] = [
+            (
+                "jmaps_source_age_seconds",
+                "Time since the data was last compared with the source.",
+                |s, now| Some((now - s.current.as_ref()?.fetched).max(0)),
+            ),
+            (
+                "jmaps_source_stale",
+                "1 when the data is older than it should be.",
+                |s, _| {
+                    s.current.as_ref()?;
+                    Some(i64::from(s.status == dataengine::Status::Stale))
+                },
+            ),
+            (
+                "jmaps_source_last_run_failed",
+                "1 when the last run brought no usable data.",
+                |s, _| {
+                    let end = run_end(s.last_run.as_ref()?.state)?;
+                    Some(i64::from(["failed", "rejected"].contains(&end)))
+                },
+            ),
+            (
+                "jmaps_source_objects",
+                "Objects of the current version.",
+                |s, _| Some(s.current.as_ref()?.objects as i64),
+            ),
+        ];
+        for (name, help, value) in gauges {
+            let _ = writeln!(o, "# HELP {name} {help}\n# TYPE {name} gauge");
+            for s in list {
+                if let Some(v) = value(s, now) {
+                    let _ = writeln!(o, "{name}{{source=\"{}\"}} {v}", s.definition.id);
+                }
+            }
+        }
+        o
     }
 
     pub fn render(&self, datasets: &[(String, String)], connections: usize) -> String {
@@ -110,6 +220,11 @@ impl Metrics {
                 "jmaps_rate_limited_total",
                 "Requests refused by a rate limit.",
                 &self.rate_limited,
+            ),
+            (
+                "jmaps_directory_errors_total",
+                "Failures of the LDAP directory.",
+                &self.directory_errors,
             ),
             (
                 "jmaps_rejected_connections_total",

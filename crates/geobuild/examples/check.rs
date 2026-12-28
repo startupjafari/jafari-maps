@@ -257,7 +257,14 @@ fn geography(dir: &std::path::Path) -> anyhow::Result<()> {
         })
     };
     let ocean = |z: u8, c: Coord| -> anyhow::Result<bool> {
-        let Some((t, at)) = tile_at(z, geocore::WorldPoint::from_coord(c))? else {
+        let p = geocore::WorldPoint::from_coord(c);
+        let Some((t, at)) = tile_at(z, p)? else {
+            // A tile that is missing below open sea is open sea.
+            for z in (0..z).rev() {
+                if let Some((t, _)) = tile_at(z, p)? {
+                    return Ok(t.is_open_sea());
+                }
+            }
             return Ok(false);
         };
         // Rings of one polygon follow each other: count crossings per part.

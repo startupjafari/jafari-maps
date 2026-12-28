@@ -1,10 +1,37 @@
 //! HTTP handlers. Access is checked before them by [`crate::auth::guard`].
 
 pub mod account;
+pub mod analytics;
+pub mod answer;
+pub mod around;
+pub mod arrivals;
+pub mod assistant;
+pub mod briefs;
+pub mod catalog;
+pub mod channels;
+pub mod data_center;
+pub mod desk;
+pub mod duty;
+pub mod embed;
+pub mod events;
+pub mod fields;
 pub mod geo;
+pub mod ground;
+pub mod hub;
+pub mod know;
+pub mod live;
 pub mod manage;
 pub mod personal;
+pub mod planets;
+pub mod reach;
+pub mod sites;
+pub mod sources;
+pub mod statistics;
 pub mod system;
+pub mod tracks;
+pub mod updates;
+pub mod voice;
+pub mod world;
 
 use crate::error::{ApiError, ApiResult};
 use crate::store::StoreError;
@@ -27,6 +54,13 @@ impl From<StoreError> for ApiError {
                 "already_configured",
                 "the server already has an organization",
             ),
+            StoreError::UnknownUser => Self::bad_request("the access names an unknown user"),
+            StoreError::Directory => conflict(
+                "managed_by_directory",
+                "the directory of the organization keeps this",
+            ),
+            StoreError::TotpEnabled => conflict("totp_enabled", "the second factor is on already"),
+            StoreError::TotpDisabled => conflict("totp_disabled", "the second factor is off"),
             StoreError::Other(e) => Self::internal(format!("{e:#}")),
         }
     }
@@ -34,9 +68,9 @@ impl From<StoreError> for ApiError {
 
 /// RFC 3339 in UTC.
 pub fn time(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
+    jiff::Timestamp::from_second(t)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        .to_string()
 }
 
 /// A trimmed one-line text of 1 to `max` characters.

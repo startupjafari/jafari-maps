@@ -36,6 +36,21 @@ pub struct Hit {
     /// Metres from the given point.
     pub distance: Option<f64>,
     pub score: f64,
+    /// The layer the hit comes from; absent for the main index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl SearchQuery {
+    /// The point the user looks at, when both numbers make sense.
+    pub(crate) fn from(&self) -> Option<Coord> {
+        match (self.lat, self.lon) {
+            (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => {
+                Some(Coord::from_degrees(lon, lat))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// `{"hits": [...]}`.
@@ -108,19 +123,97 @@ pub fn box_degrees(b: BBox) -> [f64; 4] {
     [a[0], a[1], b[0], b[1]]
 }
 
+/// A point written as text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Written {
+    pub at: Coord,
+    /// The same numbers in the other order, when nothing in the text says
+    /// which is the latitude and both are possible.
+    pub swapped: Option<Coord>,
+}
+
+/// Words that say which number follows or stands before.
+const SIDES: &[(&str, &str)] = &[
+    ("северной широты", "n"),
+    ("южной широты", "s"),
+    ("восточной долготы", "e"),
+    ("западной долготы", "w"),
+    ("солтүстік ендік", "n"),
+    ("шығыс бойлық", "e"),
+    ("latitude", "n"),
+    ("longitude", "e"),
+    ("широта", "n"),
+    ("долгота", "e"),
+    ("ендік", "n"),
+    ("бойлық", "e"),
+    ("north", "n"),
+    ("south", "s"),
+    ("east", "e"),
+    ("west", "w"),
+    ("lat", "n"),
+    ("long", "e"),
+    ("lng", "e"),
+    ("lon", "e"),
+];
+
+/// Brings the many ways to write a point to digits, marks and n, s, e, w.
+fn plain(s: &str) -> String {
+    let mut s = s.trim().to_lowercase();
+    if let Some(rest) = s.strip_prefix("geo:") {
+        // RFC 5870: parameters follow the numbers.
+        s = rest.split(['?', ';']).next().unwrap_or("").to_owned();
+    }
+    for (word, side) in SIDES {
+        s = s.replace(word, side);
+    }
+    s = s
+        .replace("''", "\"")
+        .replace("’’", "\"")
+        .replace("′′", "\"");
+    let c: Vec<char> = s.chars().collect();
+    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+    // "45d01m47.5s": here "s" are seconds and not the south.
+    let units = c.windows(2).any(|w| w[0].is_ascii_digit() && w[1] == 'm');
+    let mut out = String::with_capacity(s.len());
+    for (i, &ch) in c.iter().enumerate() {
+        let after = i > 0 && digit(i - 1);
+        out.push(match ch {
+            'd' if after => '°',
+            'm' if after => '\'',
+            's' if after && units => '"',
+            '(' | ')' | '[' | ']' | '{' | '}' | '/' | '|' | '@' | ':' | '=' => ' ',
+            _ => ch,
+        });
+    }
+    // The zoom at the end of a map link: "43.2,76.9,15z".
+    if let Some(cut) = out.trim_end().strip_suffix('z')
+        && let Some((point, zoom)) = cut.rsplit_once(',')
+        && zoom.trim().parse::<f32>().is_ok()
+    {
+        out = point.to_owned();
+    }
+    out
+}
+
 /// Reads "43.2389, 76.8897", "43,2389 76,8897", "43°14'20\"N 76°53'22\"E",
-/// "N43.2389 E76.8897", "geo:43.2,76.8". Without letters latitude is first,
-/// unless only the other order is possible.
-pub fn parse_coordinates(s: &str) -> Option<Coord> {
-    let s = s.trim().to_lowercase();
-    let s = s.strip_prefix("geo:").unwrap_or(&s);
-    if s.len() > 80 || !s.contains(|c: char| c.is_ascii_digit()) {
+/// "N43.2389 E76.8897", "geo:43.2,76.8", "43 14 20.0 76 53 22.9" and more.
+/// Without letters latitude is first, unless only the other order is
+/// possible.
+pub fn parse_coordinates(s: &str) -> Option<Written> {
+    if s.len() > 200 {
+        return None;
+    }
+    // These two always put latitude first.
+    let link = s.trim_start().starts_with("geo:") || s.trim_start().starts_with('@');
+    let s = plain(s);
+    if s.len() > 100 || !s.contains(|c: char| c.is_ascii_digit()) {
         return None;
     }
     // Numbers with the marks around them.
     let mut nums: Vec<(f64, char)> = Vec::new(); // value, mark after
     let mut sides: Vec<(usize, char)> = Vec::new(); // letter, numbers before
     let mut dms = false;
+    let mut cyrillic = false;
     let c: Vec<char> = s.chars().collect();
     // A comma is a decimal mark when dots are absent and two commas or a
     // space separate the values: "43,2389 76,8897".
@@ -132,6 +225,7 @@ pub fn parse_coordinates(s: &str) -> Option<Coord> {
             == 2;
     let mut i = 0;
     while i < c.len() {
+        cyrillic |= ('а'..='я').contains(&c[i]);
         match c[i] {
             '0'..='9' | '-' | '+' | '−' => {
                 let mut t = String::new();
@@ -180,10 +274,30 @@ pub fn parse_coordinates(s: &str) -> Option<Coord> {
             }
         }
     } else {
-        values.extend(nums.iter().map(|n| n.0));
-        // Two plain integers are rather a house number or an index.
-        if sides.is_empty() && nums.iter().all(|n| n.0.fract() == 0.0) {
+        // Two plain integers are rather a house number or an index, and
+        // Cyrillic letters between them are prepositions: «с 10 в 12».
+        if (sides.is_empty() || cyrillic) && nums.iter().all(|n| n.0.fract() == 0.0) {
             return None;
+        }
+        // "47 43 0.4 49 05 19.7", "47 43.01 49 05.33".
+        let part = nums.len() / 2;
+        let bare = |n: &[(f64, char)]| {
+            n[..part - 1].iter().all(|v| v.0.fract() == 0.0)
+                && n[1..].iter().all(|v| (0.0..60.0).contains(&v.0))
+        };
+        if matches!(nums.len(), 4 | 6) {
+            if !nums.chunks(part).all(bare) {
+                return None;
+            }
+            // Letters stand before or after a whole group.
+            sides.iter_mut().for_each(|s| s.0 = s.0.div_ceil(part));
+            for n in nums.chunks(part) {
+                values.push(n[0].0);
+                add_part(&mut values, n[1].0 / 60.0);
+                add_part(&mut values, n.get(2).map_or(0.0, |n| n.0) / 3600.0);
+            }
+        } else {
+            values.extend(nums.iter().map(|n| n.0));
         }
     }
     let [mut a, mut b] = <[f64; 2]>::try_from(values).ok()?;
@@ -200,7 +314,16 @@ pub fn parse_coordinates(s: &str) -> Option<Coord> {
         return None;
     }
     let (lat, lon) = if swap { (b, a) } else { (a, b) };
-    (lat.abs() <= 90.0 && lon.abs() <= 180.0).then(|| Coord::from_degrees(lon, lat))
+    let possible = |lat: f64, lon: f64| {
+        (lat.abs() <= 90.0 && lon.abs() <= 180.0).then(|| Coord::from_degrees(lon, lat))
+    };
+    Some(Written {
+        at: possible(lat, lon)?,
+        swapped: match sides.is_empty() && !swap && !link {
+            true => possible(lon, lat),
+            false => None,
+        },
+    })
 }
 
 fn add_part(values: &mut [f64], part: f64) {
@@ -229,21 +352,43 @@ mod tests {
             "43.2389° с.ш. 76.8897° в.д.",
             "43°14'20.04\"N 76°53'22.92\"E",
             "43° 14′ 20.04″ 76° 53′ 22.92″",
+            "43°14’20.04’’N 76°53’22.92’’E",
+            "43 14 20.04 76 53 22.92",
+            "N 43 14 20.04 E 76 53 22.92",
+            "43 14.334 76 53.382",
+            "43°14.334'N 76°53.382'E",
+            "43d14m20.04s 76d53m22.92s",
+            "(43.2389, 76.8897)",
+            "[43.2389; 76.8897]",
+            "43.2389/76.8897",
+            "@43.2389,76.8897,15z",
+            "geo:43.2389,76.8897?z=15",
+            "geo:43.2389,76.8897;u=35",
+            "lat: 43.2389, lng: 76.8897",
+            "lon=76.8897 lat=43.2389",
+            "широта 43.2389 долгота 76.8897",
+            "43,2389 северной широты, 76,8897 восточной долготы",
+            "ендік 43.2389 бойлық 76.8897",
+            "СШ 43.2389 ВД 76.8897",
+            "+43.2389 +76.8897",
         ] {
-            let c = parse_coordinates(s).unwrap_or_else(|| panic!("{s}"));
+            let c = parse_coordinates(s).unwrap_or_else(|| panic!("{s}")).at;
             assert!(
                 (c.lon - want.lon).abs() < 20 && (c.lat - want.lat).abs() < 20,
                 "{s} {c:?}"
             );
         }
         assert_eq!(
-            parse_coordinates("103.5, 45.25"),
+            parse_coordinates("103.5, 45.25").map(|w| w.at),
             Some(Coord::from_degrees(103.5, 45.25))
         );
         assert_eq!(
-            parse_coordinates("-33.5 -70.25"),
+            parse_coordinates("-33.5 -70.25").map(|w| w.at),
             Some(Coord::from_degrees(-70.25, -33.5))
         );
+        let w = parse_coordinates("76.8897, 43.2389").unwrap();
+        assert_eq!(w.swapped, Some(want));
+        assert_eq!(parse_coordinates("76.8N 43.2E").unwrap().swapped, None);
         for s in [
             "10/2",
             "абая 10",
@@ -254,6 +399,11 @@ mod tests {
             "",
             "-",
             "1.5.2",
+            "с 10 в 12",
+            "10 12 5 7",
+            "43 75 20.5 76 53 22.9",
+            "8 мкр 10.5",
+            "10-5 12",
         ] {
             assert_eq!(parse_coordinates(s), None, "{s}");
         }

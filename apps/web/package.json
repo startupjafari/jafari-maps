@@ -1,6 +1,6 @@
 {
   "name": "@jafari/maps-web",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Jafari Maps Web",
   "type": "module",
@@ -20,7 +20,8 @@
     "flag-icons": "^7.9.0",
     "lucide-react": "1.66.0",
     "react": "19.2.9",
-    "react-dom": "19.2.9"
+    "react-dom": "19.2.9",
+    "uqr": "0.1.3"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

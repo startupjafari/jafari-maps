@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Mehman Jafari"]
@@ -12,13 +12,22 @@ publish = false
 
 [workspace.dependencies]
 geocore = { path = "crates/geocore" }
+planet = { path = "crates/planet" }
+tilepack = { path = "crates/tilepack" }
+know = { path = "crates/know" }
+hexgrid = { path = "crates/hexgrid" }
 geoformat = { path = "crates/geoformat" }
 geosource = { path = "crates/geosource" }
 geobuild = { path = "crates/geobuild" }
 routing = { path = "crates/routing" }
+geofusion = { path = "crates/geofusion" }
 geosearch = { path = "crates/geosearch" }
 mapengine = { path = "crates/mapengine" }
 maps-server = { path = "crates/maps-server" }
+mappackage = { path = "crates/mappackage" }
+dataengine = { path = "crates/dataengine" }
+datahub = { path = "crates/datahub" }
+clitext = { path = "crates/clitext" }
 
 anyhow = "1.0"
 thiserror = "2.0"
@@ -36,8 +45,20 @@ tempfile = "3"
 
 # geosource: downloads
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+# dataengine: sources that send by themselves
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 md-5 = "0.11"
 sha2 = "0.11"
+rustix = { version = "1.1", features = ["fs", "process"] }
+
+# dataengine: readers of open data formats
+quick-xml = "0.43"
+csv = "1"
+
+# mappackage: Ed25519 (rustls uses the same library)
+ring = "0.17"
+# geosource: reading Overture Maps. Without arrow: only the plain column reader.
+parquet = { version = "60.2", default-features = false, features = ["zstd"] }
 
 # maps-server
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "tokio", "json", "query", "matched-path", "macros"] }
@@ -54,10 +75,15 @@ chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 zeroize = { version = "1.8", features = ["serde"] }
 base64 = "0.23"
 getrandom = "0.4"
-chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
+saphyr = { version = "0.4", default-features = false }
 self_cell = "1.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }
+# maps-server: sign-in through a directory (LDAP, Active Directory)
+ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
+rustls-native-certs = "0.8"
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 
 [workspace.lints.cargo]
@@ -79,3 +105,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Its tests compare every pair of places on dozens of maps.
+[profile.dev.package.routing]
+opt-level = 1

@@ -1,0 +1,41 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "noaa-magnetic-storms"
+readiness = "ready"
+group = "live"
+theme = "space"
+color = "#7950f2"
+icon = "activity"
+shape = "point"
+kind = "forecast"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+# One number for the whole planet, not an object: told in the plate of the
+# aurora and asked only while somebody has it on the map.
+live = "storms"
+
+[names]
+kk = "Магниттік дауылдар (NOAA)"
+ru = "Магнитные бури (NOAA)"
+en = "Magnetic storms (NOAA)"
+
+[about]
+kk = "Kp планеталық индексі: қазір және үш күнге болжам. Полярлық шұғыла тақтасында көрсетіледі. Дауыл деңгейі — NOAA-ның G1–G5 шкаласы."
+ru = "Планетарный индекс Kp: сейчас и прогноз на три дня. Показывается в плашке полярных сияний. Сила бури — по шкале NOAA от G1 до G5."
+en = "The planetary index Kp: now and the forecast for three days. Shown in the plate of the aurora. The strength of a storm is that of the NOAA scale, G1 to G5."
+
+[license]
+id = "LicenseRef-NOAA-public-domain"
+attribution = "NOAA / NWS Space Weather Prediction Center"
+url = "https://www.weather.gov/disclaimer"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"]
+max_bytes = 1_000_000
+
+[schedule]
+every = "15m"
+fresh_for = "6h"
+at_least = "10m"

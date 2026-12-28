@@ -3,20 +3,30 @@
 //! Everything that grows with the size of a country goes through a temporary
 //! file ([`extsort`], [`nodes`]); memory holds only indexes and small batches.
 
+mod cities;
 pub mod classify;
 pub mod clean;
 pub mod clip;
+pub mod coast;
+pub mod compose;
 pub mod extsort;
 pub mod features;
+pub mod lean;
+pub mod light;
 pub mod manifest;
 pub mod nodes;
+pub mod repack;
 pub mod rings;
+pub mod seas;
 pub mod simplify;
+pub mod split;
+pub mod terrain;
+pub mod territory;
 pub mod tiles;
 pub mod topology;
 pub mod world;
 
-pub use features::build_features;
+pub use features::{Own, build_features, build_own_features};
 pub use tiles::{TileOptions, build_tiles};
 
 use serde::Serialize;
@@ -49,6 +59,18 @@ pub struct ZoomStats {
     pub max_bytes: u64,
     pub max_tile: String,
     pub features: u64,
+}
+
+impl ZoomStats {
+    fn count(&mut self, tile: geocore::TileId, blob: &[u8]) {
+        let bytes = blob.len() as u64;
+        self.tiles += 1;
+        self.bytes += bytes;
+        if bytes > self.max_bytes {
+            self.max_bytes = bytes;
+            self.max_tile = format!("{}/{}/{}", tile.z, tile.x, tile.y);
+        }
+    }
 }
 
 impl Stats {

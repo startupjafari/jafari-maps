@@ -1,0 +1,320 @@
+/* The situation centre: a plate over the map and a sheet. */
+.command__level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The colour of the level only repeats the word beside it. */
+.command__level::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--command-level, var(--jf-text-secondary));
+  content: '';
+}
+[data-level='warning'] {
+  --command-level: var(--jf-warning);
+}
+[data-level='critical'] {
+  --command-level: var(--jf-danger);
+}
+.command .section + .section,
+.command li.section + li.section {
+  border-top: 1px solid var(--jf-border);
+}
+/* A section that has only one thing to say says it in the middle. */
+.command {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.command > .command__tabs + .jm-state:last-child {
+  flex: 1;
+}
+.command__tabs {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 4px;
+  background: var(--jf-surface);
+  border-bottom: 1px solid var(--jf-border);
+}
+.command__tabs button {
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  justify-items: center;
+  min-width: 44px;
+  min-height: 52px;
+  padding: 6px 1px;
+  border-radius: var(--jf-radius-md);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+}
+.command__tabs button > span:not(.command__badge, .jm-sr) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command__tabs button:hover {
+  background: var(--jf-surface-hover);
+}
+.command__tabs button[aria-current] {
+  background: var(--jf-accent-soft);
+  color: var(--jf-text);
+  font-weight: 600;
+}
+.command__badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--jf-text);
+  color: var(--jf-bg);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+}
+.command__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 4px var(--jm-gutter) 4px 6px;
+}
+.command__head h3 {
+  font-size: 1.0625rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.command .section,
+.command__filter {
+  grid-template-columns: minmax(0, 1fr);
+}
+.command__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.command__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--jm-text-small);
+}
+.command__table :is(th, td) {
+  padding: 0;
+  font-weight: 400;
+  text-align: right;
+}
+.command__table :is(th, td) + :is(th, td) {
+  padding-left: 8px;
+}
+.command__table th:first-child {
+  text-align: left;
+}
+.command__table thead .command__level::before {
+  content: none;
+}
+.command__table tbody th {
+  overflow-wrap: anywhere;
+}
+.command__table thead th {
+  white-space: nowrap;
+  padding-block: 4px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+}
+.command__table tbody tr {
+  border-top: 1px solid var(--jf-border);
+}
+.command__table tbody button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+.command__table tbody button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.command__table tbody button[aria-pressed='true'] {
+  font-weight: 650;
+}
+.command__table tr[data-off] {
+  color: var(--jf-text-secondary);
+}
+.command__table td[data-level] {
+  font-weight: 650;
+}
+.command__note {
+  padding: 0 var(--jm-gutter) 10px;
+}
+.command__list > li + li {
+  border-top: 1px solid var(--jf-border);
+}
+.command__event {
+  align-items: flex-start;
+}
+.command__event .row__title {
+  font-weight: 550;
+}
+.command__event .row__sub {
+  white-space: normal;
+}
+.command__event > svg {
+  margin-top: 2px;
+}
+.command__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.command__new {
+  padding: 1px 6px;
+  border-radius: var(--jf-radius-sm);
+  background: var(--jf-danger-soft);
+  color: var(--jf-danger-text);
+  font-size: var(--jm-text-caption);
+  font-weight: 600;
+}
+.command__still {
+  cursor: default;
+}
+.command__alert > .jm-btn {
+  margin: 0 var(--jm-gutter) 12px calc(var(--jm-gutter) + 32px);
+}
+.command__near {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+:is(.command__source, .command__device) h3 {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+:is(.command__source, .command__device) h3 > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--jf-text-secondary);
+}
+.command__device[data-stale] h3 {
+  color: var(--jf-text-secondary);
+}
+.command__silent {
+  min-height: 2lh;
+}
+.command__reasons {
+  display: grid;
+  gap: 4px;
+}
+/* Over the map there is nothing behind it. */
+.overs .command__arrived .jm-note {
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  pointer-events: auto;
+}
+/* Out of the column: an empty line would still take a gap in it. */
+.command__arrived:empty {
+  position: absolute;
+}
+.command__arrived-do {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.command-plate__levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.command-plate__levels > button {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  min-height: 52px;
+  padding: 6px 8px;
+  border: 1px solid var(--jf-border);
+  border-radius: var(--jf-radius-md);
+  text-align: left;
+}
+.command-plate__levels > button:hover,
+.command-plate__alerts:hover {
+  background: var(--jf-surface-hover);
+}
+.command-plate__levels > button[aria-pressed='true'] {
+  border-color: var(--jf-accent);
+  background: var(--jf-accent-soft);
+}
+.command-plate__levels strong {
+  font-size: 1.0625rem;
+}
+.command-plate__levels .command__level {
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+}
+.command-plate__alerts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-inline: -4px;
+  padding: 0 8px;
+  border-radius: var(--jf-radius-md);
+  font-weight: 600;
+  text-align: left;
+}
+.command-plate__alerts > svg:last-child {
+  color: var(--jf-text-secondary);
+}
+/* Between the buttons and a sheet of a phone there is room for the name only. */
+@media (max-width: 719px) {
+  .stage:has(> .sheet) .command-plate > :not(.over__head) {
+    display: none;
+  }
+}
+.drill-list {
+  display: grid;
+  gap: 8px;
+}
+.drill-list > div,
+.drill-list__do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.journal {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.journal > li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--jf-border);
+  overflow-wrap: anywhere;
+}
+.journal > li[data-drill] {
+  border-left: 3px solid #7c5cc4;
+}

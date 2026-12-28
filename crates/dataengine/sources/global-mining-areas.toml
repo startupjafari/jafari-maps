@@ -1,0 +1,54 @@
+# Checked 2026-12-24: docs/SOURCES.md
+# 25 MB: runs when the administrator wants it.
+id = "global-mining-areas"
+readiness = "ready"
+group = "other"
+theme = "industry"
+color = "#e8590c"
+icon = "construction"
+shape = "area"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 4
+optional = true
+
+[names]
+kk = "Кеніштер мен карьерлердің аумағы"
+ru = "Территории рудников и карьеров"
+en = "Areas of mines and quarries"
+
+[about]
+kk = "Спутник суреттері бойынша қолмен сызылған кен өндіру аумақтары: карьерлер, үйінділер, қалдық қоймалары, 2019 жылғы жағдай (Maus және т.б., 2022)."
+ru = "Территории добычи, обведённые вручную по спутниковым снимкам: карьеры, отвалы, хвостохранилища, состояние на 2019 год (Maus и др., 2022)."
+en = "Mining land drawn by hand on satellite images: open cuts, waste rock, tailings; as of 2019 (Maus et al., 2022)."
+
+[license]
+id = "CC-BY-SA-4.0"
+attribution = "Maus, V. et al. (2022): Global-scale mining polygons (Version 2). PANGAEA, https://doi.org/10.1594/PANGAEA.942325"
+url = "https://doi.org/10.1594/PANGAEA.942325"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "geopackage"
+urls = ["https://download.pangaea.de/dataset/942325/files/global_mining_polygons_v2.gpkg"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+records = "mining_polygons"
+
+[[mapping.props]]
+id = "area"
+path = "AREA"
+unit = "km²"
+names = { kk = "Ауданы", ru = "Площадь", en = "Area" }
+
+[[mapping.props]]
+id = "country"
+path = "COUNTRY_NAME"
+names = { kk = "Ел", ru = "Страна", en = "Country" }

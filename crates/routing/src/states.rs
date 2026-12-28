@@ -1,12 +1,15 @@
-//! The graph a search really runs on: one per profile.
+//! The graph a search really runs on, one per profile, made in memory from the
+//! network. Searches compute it from the file, see `roads.rs`; this one is
+//! what they are checked against, and it tells which roads are cut off.
 //!
 //! For cars and bicycles a state is "has just travelled this directed
 //! segment", so every turn is an arc with its own cost. Pedestrians turn for
 //! free, and their states are plain junctions, which halves the size.
 
-use crate::cost::{self, FOOT};
-use crate::format::{NONE, PHASE_SHIFT, class, flag, node, phase};
+use crate::cost::{self, FOOT, TRUCK};
+use crate::format::{NONE, PHASE_SHIFT, class, flag, phase};
 use crate::import::{Network, blocked};
+use crate::vehicle::Limits;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
@@ -17,22 +20,27 @@ pub struct BaseArc {
     /// Directed segment travelled, or [`NONE`].
     pub segment: u32,
     pub kinds: u32,
+    /// Number of the limits of `segment` and the junction before it.
+    pub limit: u32,
 }
 
-/// Compressed rows: `items[first[i]..first[i + 1]]`.
+/// Rows of numbers. Large parts are not joined: that would take twice the
+/// memory for a moment.
 pub struct Rows<T> {
-    pub first: Vec<u32>,
-    pub items: Vec<T>,
+    count: usize,
+    /// Ends of the rows, items of the rows.
+    parts: Vec<(Vec<u32>, Vec<T>)>,
 }
+
+const PART: usize = 1 << 14;
 
 impl<T: Copy + Send + Sync> Rows<T> {
     pub fn build(n: usize, row: impl Fn(u32, &mut Vec<T>) + Sync) -> Self {
-        const CHUNK: usize = 1 << 14;
-        let parts: Vec<(Vec<u32>, Vec<T>)> = (0..n.div_ceil(CHUNK))
+        let parts = (0..n.div_ceil(PART))
             .into_par_iter()
             .map(|c| {
-                let (mut ends, mut items) = (Vec::with_capacity(CHUNK), Vec::new());
-                for i in c * CHUNK..((c + 1) * CHUNK).min(n) {
+                let (mut ends, mut items) = (Vec::with_capacity(PART), Vec::new());
+                for i in c * PART..((c + 1) * PART).min(n) {
                     row(i as u32, &mut items);
                     ends.push(items.len() as u32);
                 }
@@ -40,23 +48,22 @@ impl<T: Copy + Send + Sync> Rows<T> {
                 (ends, items)
             })
             .collect();
-        let mut first = Vec::with_capacity(n + 1);
-        first.push(0);
-        let mut items = Vec::with_capacity(parts.iter().map(|p| p.1.len()).sum());
-        for (ends, part) in parts {
-            let base = items.len() as u32;
-            first.extend(ends.iter().map(|e| e + base));
-            items.extend_from_slice(&part);
-        }
-        Self { first, items }
+        Self { count: n, parts }
     }
 
     pub fn count(&self) -> usize {
-        self.first.len() - 1
+        self.count
     }
 
     pub fn row(&self, i: u32) -> &[T] {
-        &self.items[self.first[i as usize] as usize..self.first[i as usize + 1] as usize]
+        let (ends, items) = &self.parts[i as usize / PART];
+        let at = i as usize % PART;
+        let start = if at == 0 { 0 } else { ends[at - 1] };
+        &items[start as usize..ends[at] as usize]
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &T> {
+        self.parts.iter().flat_map(|p| &p.1)
     }
 }
 
@@ -66,21 +73,23 @@ pub struct Base {
     pub map: Vec<u32>,
     /// Other states of a key, sorted.
     pub extra: Vec<[u32; 2]>,
+    /// What the numbers in `BaseArc::limit` mean; the first is "none".
+    pub limits: Vec<Limits>,
 }
 
 /// Turn restrictions prepared for lookups.
-struct Forbidden {
+pub struct Forbidden {
     pairs: HashSet<(u32, u32)>,
     long: HashSet<Vec<u32>>,
     /// Beginnings (two or more segments) of the long ones. Having travelled
     /// one of them is part of the state.
-    begun: HashMap<Vec<u32>, usize>,
+    pub begun: HashMap<Vec<u32>, usize>,
     /// First segments of the long ones.
     first: HashSet<u32>,
 }
 
 impl Forbidden {
-    fn new(list: &[Vec<u32>]) -> Self {
+    pub fn new(list: &[Vec<u32>]) -> Self {
         let mut f = Self {
             pairs: HashSet::new(),
             long: HashSet::new(),
@@ -103,7 +112,7 @@ impl Forbidden {
     }
 
     /// `None` — forbidden, else the longest beginning now in progress.
-    fn step(&self, history: &[u32], next: u32) -> Option<Option<usize>> {
+    pub fn step(&self, history: &[u32], next: u32) -> Option<Option<usize>> {
         let last = history[history.len() - 1];
         if self.pairs.contains(&(last, next)) {
             return None;
@@ -136,16 +145,21 @@ pub fn build(net: &Network, profile: usize) -> Base {
 }
 
 fn by_segment(net: &Network, profile: usize) -> Base {
-    let forbidden = Forbidden::new(&net.forbidden[usize::from(profile != cost::CAR)]);
+    let forbidden = Forbidden::new(net.forbidden(profile));
     let mut histories: Vec<&Vec<u32>> = vec![&EMPTY; forbidden.begun.len()];
     static EMPTY: Vec<u32> = Vec::new();
     for (seq, id) in &forbidden.begun {
         histories[*id] = seq;
     }
     let restricted = |d: u32| net.segs[d as usize / 2].restricted(profile);
+    // Trucks above some size may use a street only at the ends of a route,
+    // the others freely: such a street has states of all three phases.
+    let split = |d: u32| profile == TRUCK && net.through.contains_key(&d);
     let phases = |d: u32| -> &'static [u32] {
         if restricted(d) {
             &[phase::START, phase::END]
+        } else if split(d) {
+            &[phase::START, phase::OPEN, phase::END]
         } else {
             &[phase::OPEN]
         }
@@ -188,6 +202,11 @@ fn by_segment(net: &Network, profile: usize) -> Base {
         }
     }
     extra.sort_unstable();
+    let (limits, entry) = if profile == TRUCK {
+        entries(net)
+    } else {
+        (vec![Limits::NONE], HashMap::new())
+    };
     let arcs = Rows::build(states.len(), |i, out| {
         let s = &states[i as usize];
         let a = s.segment;
@@ -195,16 +214,17 @@ fn by_segment(net: &Network, profile: usize) -> Base {
         let roads = net.roads(at, profile);
         for &b in net.leaving(at) {
             let seg = &net.segs[b as usize / 2];
-            let Some(w) = cost::weight(seg, profile, (b & 1) as usize) else {
+            let Some(w) = net.weight(b, profile) else {
                 continue;
             };
             // Streets for residents: out of them at the start of a route,
             // into them at its end, never through them.
-            let to_phase = match (s.phase, restricted(b)) {
-                (phase::START, true) => phase::START,
-                (_, true) => phase::END,
-                (phase::END, false) => continue,
-                (_, false) => phase::OPEN,
+            let to_phases: &[u32] = match (s.phase, restricted(b), split(b)) {
+                (phase::START, true, _) | (phase::START, _, true) => &[phase::START],
+                (_, true, _) | (phase::END, _, true) => &[phase::END],
+                (phase::END, false, false) => continue,
+                (_, false, true) => &[phase::OPEN, phase::END],
+                (_, false, false) => &[phase::OPEN],
             };
             let own = [a];
             let history = s.begun.map_or(&own[..], |i| &histories[i][..]);
@@ -214,28 +234,69 @@ fn by_segment(net: &Network, profile: usize) -> Base {
             let Some(turn) = net.turn(profile, a, b, at, roads) else {
                 continue;
             };
-            let to = begun
-                .and_then(|id| history_state.get(&(id, to_phase)).copied())
-                .unwrap_or_else(|| {
-                    let first = map[b as usize] & crate::format::STATE_MASK;
-                    first + u32::from(to_phase == phase::END)
+            for &to_phase in to_phases {
+                let to = begun
+                    .and_then(|id| history_state.get(&(id, to_phase)).copied())
+                    .unwrap_or_else(|| {
+                        let first = map[b as usize] & crate::format::STATE_MASK;
+                        let at = phases(b).iter().position(|p| *p == to_phase);
+                        first + at.unwrap_or(0) as u32
+                    });
+                let limit = entry.get(&b).map_or(0, |e| {
+                    let through = to_phase == phase::OPEN;
+                    e[usize::from(through) * 2 + usize::from(a ^ 1 == b)]
                 });
-            out.push(BaseArc {
-                to,
-                weight: w + turn,
-                segment: b,
-                kinds: seg.kinds(),
-            });
+                out.push(BaseArc {
+                    to,
+                    weight: w + turn,
+                    segment: b,
+                    kinds: seg.kinds(),
+                    limit,
+                });
+            }
         }
     });
-    Base { arcs, map, extra }
+    Base {
+        arcs,
+        map,
+        extra,
+        limits,
+    }
 }
 
-/// Cost of arriving at a junction on foot.
-fn arrival(flags: u16) -> u32 {
-    let gate = if flags & node::GATE != 0 { 20 } else { 0 };
-    let border = if flags & node::BORDER != 0 { 6000 } else { 0 };
-    gate + border + cost::gate_weight(flags, FOOT)
+/// Limits met when a directed segment is entered, for those that have any:
+/// `through * 2 + turning back`. Who turns back at a junction does not pass
+/// what stands on it.
+fn entries(net: &Network) -> (Vec<Limits>, HashMap<u32, [u32; 4]>) {
+    let mut list = net.limits.clone();
+    let mut known: HashMap<Limits, u32> = list.iter().copied().zip(0..).collect();
+    let mut out = HashMap::new();
+    for d in 0..net.segs.len() as u32 * 2 {
+        let own = net.segs[d as usize / 2].limit[(d & 1) as usize];
+        let through = net.through.get(&d).copied().unwrap_or(0);
+        let before = net.passage.get(&net.ends(d).0).copied().unwrap_or(0);
+        if own | through | before == 0 {
+            continue;
+        }
+        let get = |i: u32| net.limits[i as usize];
+        out.insert(
+            d,
+            std::array::from_fn(|i| {
+                let mut l = get(own);
+                if i & 2 != 0 {
+                    l = l.and(&get(through));
+                }
+                if i & 1 == 0 {
+                    l = l.and(&get(before));
+                }
+                *known.entry(l).or_insert_with(|| {
+                    list.push(l);
+                    list.len() as u32 - 1
+                })
+            }),
+        );
+    }
+    (list, out)
 }
 
 fn by_junction(net: &Network) -> Base {
@@ -289,6 +350,7 @@ fn by_junction(net: &Network) -> Base {
                 weight: 0,
                 segment: NONE,
                 kinds: 0,
+                limit: 0,
             });
         }
         let on_land = || {
@@ -301,7 +363,7 @@ fn by_junction(net: &Network) -> Base {
             if seg.restricted(FOOT) != (p != phase::OPEN) {
                 continue;
             }
-            let Some(w) = cost::weight(seg, FOOT, (d & 1) as usize) else {
+            let Some(w) = net.weight(d, FOOT) else {
                 continue;
             };
             let u = net.ends(d).1;
@@ -316,92 +378,100 @@ fn by_junction(net: &Network) -> Base {
             };
             out.push(BaseArc {
                 to,
-                weight: w + boarding + arrival(net.node_flags[u as usize]),
+                weight: w + boarding + cost::arrival(net.node_flags[u as usize]),
                 segment: d,
                 kinds: seg.kinds(),
+                limit: 0,
             });
         }
     });
-    Base { arcs, map, extra }
+    Base {
+        arcs,
+        map,
+        extra,
+        limits: vec![Limits::NONE],
+    }
 }
 
 // -------------------------------------------------------------- components --
 
 /// Strongly connected parts at least this big belong to the real network.
-const LARGE: usize = 500;
+const LARGE: u32 = 500;
 
 /// `(can reach a large component, can be reached from one)` per vertex.
 fn connected(g: &Rows<u32>) -> Vec<(bool, bool)> {
     let n = g.count();
-    let mut component = vec![NONE; n];
-    let mut low = vec![0u32; n];
-    let mut order = vec![NONE; n];
+    // Strong components with one number per vertex and an explicit call stack:
+    // D. Pearce, A Space-Efficient Algorithm for Finding Strongly Connected
+    // Components, IPL 116, 2016. First the order of visits, 0: not yet;
+    // finished components count down from the top.
+    const TOP: u32 = u32::MAX;
+    let mut mark = vec![0u32; n];
     let mut stack = Vec::new();
-    let mut calls: Vec<(u32, u32)> = Vec::new();
-    let mut time = 0;
-    let mut sizes: Vec<usize> = Vec::new();
-    // Tarjan's algorithm with an explicit call stack.
+    // Vertex, next arc, is it still the root of its component.
+    let mut calls: Vec<(u32, u32, bool)> = Vec::new();
+    let mut time = 1;
+    let mut sizes: Vec<u32> = Vec::new();
+    // By component, in reverse topological order.
+    let mut members: Vec<u32> = Vec::with_capacity(n);
     for root in 0..n as u32 {
-        if order[root as usize] != NONE {
+        if mark[root as usize] != 0 {
             continue;
         }
-        calls.push((root, 0));
-        while let Some((v, i)) = calls.pop() {
+        calls.push((root, 0, true));
+        while let Some((v, i, mut own)) = calls.pop() {
             let vi = v as usize;
+            let row = g.row(v);
             if i == 0 {
-                order[vi] = time;
-                low[vi] = time;
+                mark[vi] = time;
                 time += 1;
-                stack.push(v);
+            } else {
+                let w = mark[row[i as usize - 1] as usize];
+                if w < mark[vi] {
+                    (mark[vi], own) = (w, false);
+                }
             }
-            if let Some(&w) = g.row(v).get(i as usize) {
-                calls.push((v, i + 1));
-                if order[w as usize] == NONE {
-                    calls.push((w, 0));
-                } else if component[w as usize] == NONE {
-                    low[vi] = low[vi].min(order[w as usize]);
+            if let Some(&w) = row.get(i as usize) {
+                calls.push((v, i + 1, own));
+                if mark[w as usize] == 0 {
+                    calls.push((w, 0, true));
                 }
                 continue;
             }
-            if low[vi] == order[vi] {
-                let mut size = 0;
-                while let Some(w) = stack.pop() {
-                    component[w as usize] = sizes.len() as u32;
-                    size += 1;
-                    if w == v {
-                        break;
-                    }
-                }
-                sizes.push(size);
+            if !own {
+                stack.push(v);
+                continue;
             }
-            if let Some(&(parent, _)) = calls.last() {
-                low[parent as usize] = low[parent as usize].min(low[vi]);
+            let id = TOP - sizes.len() as u32;
+            let before = members.len();
+            while let Some(w) = stack.pop_if(|w| mark[*w as usize] >= mark[vi]) {
+                mark[w as usize] = id;
+                members.push(w);
             }
+            mark[vi] = id;
+            members.push(v);
+            sizes.push((members.len() - before) as u32);
+            time -= sizes[sizes.len() - 1];
         }
     }
+    drop((stack, calls));
+    let component = |v: u32| (TOP - mark[v as usize]) as usize;
     let large = sizes.iter().copied().max().unwrap_or(0).min(LARGE);
     let mut reach: Vec<bool> = sizes.iter().map(|s| *s >= large).collect();
     let mut reached = reach.clone();
-    // Components come out in reverse topological order.
-    let mut members: Vec<u32> = (0..n as u32).collect();
-    members.sort_unstable_by_key(|v| component[*v as usize]);
     for &v in &members {
-        let c = component[v as usize] as usize;
-        reach[c] = reach[c]
-            || g.row(v)
-                .iter()
-                .any(|w| reach[component[*w as usize] as usize]);
+        let c = component(v);
+        reach[c] = reach[c] || g.row(v).iter().any(|w| reach[component(*w)]);
     }
     for &v in members.iter().rev() {
-        if reached[component[v as usize] as usize] {
+        if reached[component(v)] {
             for w in g.row(v) {
-                reached[component[*w as usize] as usize] = true;
+                reached[component(*w)] = true;
             }
         }
     }
-    component
-        .iter()
-        .map(|c| (reach[*c as usize], reached[*c as usize]))
+    (0..n as u32)
+        .map(|v| (reach[component(v)], reached[component(v)]))
         .collect()
 }
 
@@ -420,7 +490,7 @@ pub fn enclose(net: &mut Network) {
         let open = connection(net, profile, false);
         for (d, (a, o)) in all.iter().zip(&open).enumerate() {
             if a.0 && !o.0 || a.1 && !o.1 {
-                net.segs[d / 2].flags |= flag::RESTRICTED << profile;
+                net.segs[d / 2].flags |= flag::restricted(profile);
             }
         }
     }
@@ -456,7 +526,8 @@ fn connection(net: &Network, profile: usize, restricted: bool) -> Vec<(bool, boo
             })
             .collect()
     } else {
-        let pairs: HashSet<(u32, u32)> = net.forbidden[usize::from(profile != cost::CAR)]
+        let pairs: HashSet<(u32, u32)> = net
+            .forbidden(profile)
             .iter()
             .filter(|s| s.len() == 2)
             .map(|s| (s[0], s[1]))

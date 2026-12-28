@@ -1,0 +1,7 @@
+.road__fuel { display: grid; grid-template-columns: 1fr 1fr 72px; align-items: end; gap: 8px; }
+.road__fuel .jm-btn, .road__fuel p { grid-column: 1 / -1; margin: 0; }
+.road__watch ul { display: grid; gap: 6px; margin: 0 0 6px; padding: 0; list-style: none; }
+.road__watch p { margin: 0; }
+.road__link { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.road__link span { min-width: 0; overflow-wrap: anywhere; }
+.road__url { margin: 0; padding: 8px 10px; border: 1px solid var(--jf-border); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; user-select: all; }

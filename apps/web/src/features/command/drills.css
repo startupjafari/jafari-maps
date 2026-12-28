@@ -1,0 +1,36 @@
+.drill-banner {
+  position: absolute;
+  z-index: 4;
+  /* Beside the sheet: the line of the assistant and its notes are below. */
+  top: var(--dock);
+  left: calc(var(--sheet-w) + 2 * var(--gap));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(380px, calc(100% - var(--sheet-w) - 140px));
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--jf-radius-md);
+  background: #5b3fa3;
+  box-shadow: var(--jf-shadow-md, 0 4px 14px rgb(0 0 0 / 0.25));
+  color: #fff;
+  font-size: var(--jm-text-small);
+  text-align: left;
+}
+.drill-banner > svg {
+  flex: none;
+}
+.drill-banner span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* On a phone sheets and the line of the assistant are below: the mark goes under the search. */
+@media (max-width: 719px) {
+  .drill-banner {
+    top: calc(112px + env(safe-area-inset-top));
+    left: 12px;
+    max-width: calc(100% - 84px);
+  }
+}

@@ -1,0 +1,130 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "wri-power-plants"
+readiness = "ready"
+group = "other"
+theme = "energy"
+color = "#f59f00"
+icon = "plug-zap"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Электр станциялары (WRI, 2021)"
+ru = "Электростанции (WRI, 2021)"
+en = "Power plants (WRI, 2021)"
+
+[about]
+kk = "Дүниежүзілік ресурстар институтының Global Power Plant Database базасы: қуаты, отыны, іске қосылған жылы. База 2021 жылдан бері жаңартылмайды: жаңа күн және жел станциялары толық емес."
+ru = "Global Power Plant Database Института мировых ресурсов: мощность, топливо, год пуска. База не обновляется с 2021 года: новых солнечных и ветровых станций в ней нет."
+en = "Global Power Plant Database of the World Resources Institute: capacity, fuel, year of commissioning. Not updated since 2021: newer solar and wind plants are missing."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Global Energy Observatory, Google, KTH Royal Institute of Technology in Stockholm, Enipedia, World Resources Institute"
+url = "https://github.com/wri/global-power-plant-database#license"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "csv"
+urls = ["https://raw.githubusercontent.com/wri/global-power-plant-database/master/output_database/global_power_plant_database.csv"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+id = "gppd_idnr"
+name = { en = "name" }
+lon = "longitude"
+lat = "latitude"
+category = "primary_fuel"
+category_values = { Coal = "coal", Gas = "gas", Oil = "oil", Petcoke = "oil", Hydro = "hydro", Solar = "solar", Wind = "wind", Nuclear = "nuclear", Biomass = "bio", Waste = "bio", Cogeneration = "gas" }
+
+[[mapping.props]]
+id = "capacity"
+path = "capacity_mw"
+unit = "MW"
+names = { kk = "Қуаты", ru = "Мощность", en = "Capacity" }
+
+[[mapping.props]]
+id = "fuel"
+path = "primary_fuel"
+names = { kk = "Негізгі отын", ru = "Основное топливо", en = "Primary fuel" }
+
+[[mapping.props]]
+id = "since"
+path = "commissioning_year"
+names = { kk = "Іске қосылған жылы", ru = "Год пуска", en = "Year of commissioning" }
+
+[[mapping.props]]
+id = "owner"
+path = "owner"
+names = { kk = "Иесі", ru = "Владелец", en = "Owner" }
+
+[[mapping.props]]
+id = "origin"
+path = "source"
+names = { kk = "Мәлімет көзі", ru = "Откуда сведения", en = "Where it is from" }
+
+[[mapping.props]]
+id = "country"
+path = "country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }
+
+[[categories]]
+id = "coal"
+names = { kk = "Көмір", ru = "Уголь", en = "Coal" }
+color = "#495057"
+size = 14
+
+[[categories]]
+id = "gas"
+names = { kk = "Газ", ru = "Газ", en = "Gas" }
+color = "#fd7e14"
+size = 14
+
+[[categories]]
+id = "oil"
+names = { kk = "Мұнай өнімдері", ru = "Нефтепродукты", en = "Oil" }
+color = "#a0522d"
+size = 12
+
+[[categories]]
+id = "hydro"
+names = { kk = "Су", ru = "Вода", en = "Hydro" }
+color = "#1c7ed6"
+size = 14
+
+[[categories]]
+id = "solar"
+names = { kk = "Күн", ru = "Солнце", en = "Solar" }
+color = "#fab005"
+size = 12
+
+[[categories]]
+id = "wind"
+names = { kk = "Жел", ru = "Ветер", en = "Wind" }
+color = "#20c997"
+size = 12
+
+[[categories]]
+id = "nuclear"
+names = { kk = "Атом", ru = "Атом", en = "Nuclear" }
+color = "#ae3ec9"
+size = 16
+
+[[categories]]
+id = "bio"
+names = { kk = "Биомасса және қалдық", ru = "Биомасса и отходы", en = "Biomass and waste" }
+color = "#66a80f"
+size = 12
+
+[[categories]]
+id = "other"
+names = { kk = "Басқа", ru = "Другое", en = "Other" }
+color = "#868e96"
+size = 12

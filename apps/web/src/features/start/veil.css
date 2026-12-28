@@ -1,0 +1,43 @@
+.veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  overflow: hidden;
+  background: var(--jf-bg-subtle);
+  color: var(--jf-text-secondary);
+  transition: opacity 300ms var(--jf-ease-standard);
+}
+/* The map is there: let it through at once, for the eye and for the mouse. */
+.veil[data-done] {
+  opacity: 0;
+  pointer-events: none;
+}
+.veil__globe {
+  width: min(78vw, 58vh, 520px);
+  aspect-ratio: 1;
+  color: var(--jf-brand);
+  transition: scale 300ms var(--jf-ease-standard);
+}
+/* As if coming closer. */
+.veil[data-done] > .veil__globe {
+  scale: 1.12;
+}
+.veil__text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--jm-text-small);
+}
+.veil__text > svg {
+  color: var(--jf-brand);
+}
+@media (prefers-reduced-motion: reduce) {
+  .veil,
+  .veil__globe {
+    transition: none;
+  }
+}

@@ -1,0 +1,75 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-snow-mass"
+readiness = "ready"
+group = "nature"
+theme = "snow"
+color = "#3b5bdb"
+icon = "snowflake"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Қардағы су қоры (SMAP)"
+ru = "Запас воды в снеге (SMAP)"
+en = "Water in the snow (SMAP)"
+
+[about]
+kk = "Шаршы метрдегі қардың массасы, модельдік баға, 9 км, төрт күн кідіріспен. 1 кг/м² — 1 мм су. Көктемгі су тасқынын бағалауға көмектеседі, бірақ болжам емес."
+ru = "Масса снега на квадратный метр, модельная оценка, 9 км, с задержкой в четыре дня. 1 кг/м² — это 1 мм воды. Помогает судить о весеннем половодье, но не прогноз."
+en = "Mass of snow on a square metre, a model estimate, 9 km, four days late. 1 kg/m² is 1 mm of water. Tells about the spring flood but is no forecast."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS, NSIDC"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/SMAP_L4_Snow_Mass/default/{day}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"]
+window = "4d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "SMAP_L4_Snow_Mass"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#d816d2"
+names = { kk = "17 кг/м²", ru = "17 кг/м²", en = "17 kg/m²" }
+
+[[legend]]
+color = "#410bfb"
+names = { kk = "50", ru = "50", en = "50" }
+
+[[legend]]
+color = "#00c8ff"
+names = { kk = "83", ru = "83", en = "83" }
+
+[[legend]]
+color = "#08fe00"
+names = { kk = "116", ru = "116", en = "116" }
+
+[[legend]]
+color = "#ffc700"
+names = { kk = "149", ru = "149", en = "149" }
+
+[[legend]]
+color = "#ff4e4e"
+names = { kk = "182", ru = "182", en = "182" }
+
+[[legend]]
+color = "#ffefef"
+names = { kk = "199 және көп", ru = "199 и больше", en = "199 and more" }

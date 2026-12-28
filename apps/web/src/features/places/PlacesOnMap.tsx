@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { go } from '../../lib/nav';
 import { type PinSpec, useOverlay, usePins } from '../../map/controller';
+import { restOf, useFlowChoice } from '../analytics/flows';
 import { isShown, overlaysOf, useLayers, type UserLayer } from './layers';
 import { colorOf, usePlaces } from './store';
 
@@ -27,7 +28,9 @@ export function PlacesOnMap({ quiet }: { quiet: boolean }) {
   return state.items?.map((l) => isShown(state, l.id) && l.data && <LayerOnMap key={l.id} layer={l} />);
 }
 function LayerOnMap({ layer }: { layer: UserLayer }) {
-  const o = useMemo(() => overlaysOf(layer), [layer]);
+  const { layer: flowing, key } = useFlowChoice();
+  const flow = flowing === layer.id ? key : null;
+  const o = useMemo(() => overlaysOf(flow && layer.data ? { ...layer, data: restOf(layer.data, flow) } : layer), [layer, flow]);
   useOverlay(`layer-${layer.id}-fill`, o.fill);
   useOverlay(`layer-${layer.id}-line`, o.line);
   useOverlay(`layer-${layer.id}-points`, o.points);

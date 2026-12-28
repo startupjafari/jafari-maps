@@ -16,6 +16,17 @@ pub enum Lang {
     En,
 }
 
+/// What a manoeuvre is besides its name in the answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Plain,
+    /// The road parts in two, and none of them turns.
+    Fork,
+    /// From land to a ferry.
+    Ferry,
+}
+
 pub struct Phrase<'a> {
     pub maneuver: Maneuver,
     pub modifier: Option<Modifier>,
@@ -26,6 +37,7 @@ pub struct Phrase<'a> {
     pub bearing: f64,
     /// The end of the whole route rather than an intermediate point.
     pub last: bool,
+    pub kind: Kind,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -175,6 +187,16 @@ pub fn instruction(lang: Lang, p: &Phrase) -> String {
 fn russian(p: &Phrase) -> String {
     let onto = || ru(p, "на", Case::Accusative);
     let along = || ru(p, "по", Case::Dative);
+    let named = |say: &str| match label(p) {
+        "" => say.to_owned(),
+        name => format!("{say}: {name}"),
+    };
+    match (p.kind, left(p.modifier)) {
+        (Kind::Ferry, _) => return named("Переправьтесь на пароме"),
+        (Kind::Fork, Some(true)) => return named("Держитесь левее"),
+        (Kind::Fork, Some(false)) => return named("Держитесь правее"),
+        _ => {}
+    }
     match p.maneuver {
         Maneuver::Depart => {
             let to = [
@@ -227,10 +249,7 @@ fn russian(p: &Phrase) -> String {
                 Some(false) => "Сверните на съезд справа",
                 None => "Сверните на съезд",
             };
-            match label(p) {
-                "" => side.to_owned(),
-                name => format!("{side}: {name}"),
-            }
+            named(side)
         }
         Maneuver::Merge => match onto() {
             s if s.is_empty() => "Выезжайте на основную дорогу".to_owned(),
@@ -248,6 +267,17 @@ fn english(p: &Phrase) -> String {
         "" => String::new(),
         name => format!(" {word} {name}"),
     };
+    match (p.kind, left(p.modifier)) {
+        (Kind::Ferry, _) => {
+            return match label(p) {
+                "" => "Take the ferry".to_owned(),
+                name => format!("Take the ferry: {name}"),
+            };
+        }
+        (Kind::Fork, Some(true)) => return format!("Keep left{}", with("onto")),
+        (Kind::Fork, Some(false)) => return format!("Keep right{}", with("onto")),
+        _ => {}
+    }
     match p.maneuver {
         Maneuver::Depart => {
             let to = [
@@ -350,6 +380,13 @@ fn kazakh(p: &Phrase) -> String {
                 None => what.to_owned(),
             };
         }
+        _ if p.kind == Kind::Ferry => "Паромға отырыңыз".to_owned(),
+        Maneuver::Turn if p.kind == Kind::Fork => match left(p.modifier) {
+            Some(true) => "Сол жақпен жүріңіз",
+            Some(false) => "Оң жақпен жүріңіз",
+            None => "Тура жүріңіз",
+        }
+        .to_owned(),
         Maneuver::Turn => match p.modifier {
             Some(Modifier::Left) => "Солға бұрылыңыз",
             Some(Modifier::Right) => "Оңға бұрылыңыз",
@@ -368,7 +405,7 @@ fn kazakh(p: &Phrase) -> String {
                     0 if matches!(n % 100, 10 | 20 | 30 | 40 | 60 | 90) => "шы",
                     _ => "ші",
                 };
-                format!("Айналма жолдағы {n}-{suffix} шығысқа бұрылыңыз")
+                format!("Айналма жолдағы {n}-{suffix} шығу жолына бұрылыңыз")
             }
             None => "Айналма жолмен жүріңіз".to_owned(),
         },
@@ -443,7 +480,11 @@ mod tests {
                 Depart, Arrive, Turn, Continue, Roundabout, Merge, Ramp, Uturn,
             ] {
                 for modifier in [None, Some(Modifier::Left), Some(Modifier::SharpRight)] {
-                    for (name, reference) in [("", ""), ("", "A-2"), ("улица Абая", "")] {
+                    let names = [("", ""), ("", "A-2"), ("улица Абая", "")];
+                    let kinds = [Kind::Plain, Kind::Fork, Kind::Ferry];
+                    for ((name, reference), kind) in
+                        names.into_iter().flat_map(|n| kinds.map(|k| (n, k)))
+                    {
                         let s = instruction(
                             lang,
                             &Phrase {
@@ -454,6 +495,7 @@ mod tests {
                                 reference,
                                 bearing: 359.0,
                                 last: true,
+                                kind,
                             },
                         );
                         assert!(!s.is_empty() && !s.contains("  ") && s.trim() == s, "{s:?}");
@@ -473,6 +515,7 @@ mod tests {
             reference,
             bearing: 90.0,
             last: true,
+            kind: Kind::Plain,
         };
         let turn = p(
             Maneuver::Turn,
@@ -486,10 +529,24 @@ mod tests {
         assert_eq!(russian(&turn), "Поверните налево на трассу A-2");
         assert_eq!(english(&turn), "Turn left onto A-2");
         assert_eq!(kazakh(&turn), "Солға бұрылыңыз: A-2");
+        let fork = Phrase {
+            kind: Kind::Fork,
+            ..p(Maneuver::Turn, Some(Modifier::SlightLeft), None, "", "A-2")
+        };
+        assert_eq!(russian(&fork), "Держитесь левее: A-2");
+        assert_eq!(english(&fork), "Keep left onto A-2");
+        assert_eq!(kazakh(&fork), "Сол жақпен жүріңіз: A-2");
+        let ferry = Phrase {
+            kind: Kind::Ferry,
+            ..p(Maneuver::Continue, Some(Modifier::Straight), None, "", "")
+        };
+        assert_eq!(russian(&ferry), "Переправьтесь на пароме");
+        assert_eq!(english(&ferry), "Take the ferry");
+        assert_eq!(kazakh(&ferry), "Паромға отырыңыз");
         let round = p(Maneuver::Roundabout, None, Some(6), "Абай даңғылы", "");
         assert_eq!(
             kazakh(&round),
-            "Айналма жолдағы 6-шы шығысқа бұрылыңыз: Абай даңғылы"
+            "Айналма жолдағы 6-шы шығу жолына бұрылыңыз: Абай даңғылы"
         );
         let go = p(Maneuver::Depart, None, None, "проспект Абая", "");
         assert_eq!(russian(&go), "Двигайтесь на восток по проспекту Абая");

@@ -7,6 +7,18 @@ use mapengine::cover::Coverage;
 use mapengine::engine::Engine;
 use mapengine::render::Renderer;
 use mapengine::wgpu;
+use std::sync::OnceLock;
+
+/// One for all the tests of a program: they run side by side, and the loader of
+/// Vulkan crashes when one connection to a driver goes while another is in use.
+static GRAPHICS: OnceLock<(wgpu::Instance, wgpu::Adapter)> = OnceLock::new();
+
+fn graphics() -> (wgpu::Instance, wgpu::Adapter) {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+        .expect("a graphics adapter");
+    (instance, adapter)
+}
 
 pub struct Bench {
     pub engine: Engine,
@@ -22,12 +34,22 @@ pub const KAZAKHSTAN: [f64; 4] = [46.4, 40.5, 87.4, 55.5];
 impl Bench {
     /// `css` is the size in CSS pixels.
     pub fn new(css: [u32; 2], ratio: f64) -> Self {
+        let [w, s, e, n] = KAZAKHSTAN;
+        let data = Coverage {
+            min: World::from_lnglat(w, n),
+            max: World::from_lnglat(e, s),
+            min_zoom: 0,
+            max_zoom: 14,
+        };
+        Self::over(css, ratio, data)
+    }
+
+    /// With other bounds of the data.
+    pub fn over(css: [u32; 2], ratio: f64, data: Coverage) -> Self {
         let size = css.map(|v| (f64::from(v) * ratio).round() as u32);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-            .expect("a graphics adapter");
+        let (_, adapter) = GRAPHICS.get_or_init(graphics);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: Renderer::limits(&adapter),
+            required_limits: Renderer::limits(adapter),
             ..Default::default()
         }))
         .expect("a device");
@@ -52,13 +74,6 @@ impl Bench {
             height: f64::from(css[1]),
             ratio,
             padding: Padding::default(),
-        };
-        let [w, s, e, n] = KAZAKHSTAN;
-        let data = Coverage {
-            min: World::from_lnglat(w, n),
-            max: World::from_lnglat(e, s),
-            min_zoom: 0,
-            max_zoom: 14,
         };
         let renderer = Renderer::new(device.clone(), queue.clone(), format, 4);
         Self {
@@ -93,6 +108,47 @@ impl Bench {
                 }
             }
             if self.engine.idle() {
+                return;
+            }
+        }
+        panic!("the map never settles");
+    }
+
+    /// Like [`Bench::settle`], with a terrain file next to the tiles.
+    pub fn settle_relief(&mut self, tiles: Option<&Container>, terrain: &Container) {
+        let blobs = tiles.map(|t| t.blobs(geoformat::tile::BLOBS).expect("tiles"));
+        let heights = terrain.blobs(geoformat::raster::BLOBS).expect("terrain");
+        let e = |s: &mut Self| -> bool {
+            s.frame(100.0);
+            for id in s.engine.wanted().to_vec() {
+                match blobs.as_ref().and_then(|b| b.get(id.key()).expect("read")) {
+                    Some(b) => s.engine.tile_blob(id, b.to_vec()).expect("a valid tile"),
+                    None => s.engine.tile_empty(id),
+                }
+            }
+            for id in s.engine.terrain_wanted().to_vec() {
+                match heights.get(id.key()).expect("read") {
+                    Some(b) => s.engine.terrain_blob(id, b).expect("valid heights"),
+                    None => s.engine.terrain_ready(id, None),
+                }
+            }
+            for id in s.engine.contours_wanted().to_vec() {
+                let z = s.engine.contour_source(id.z);
+                let d = id.z - z;
+                let from = geocore::TileId {
+                    z,
+                    x: id.x >> d,
+                    y: id.y >> d,
+                };
+                let made = heights.get(from.key()).expect("read").map(|b| {
+                    mapengine::contour::prepare_contours(id, z, b).expect("valid heights")
+                });
+                s.engine.contours_ready(id, made);
+            }
+            s.engine.idle()
+        };
+        for _ in 0..400 {
+            if e(self) {
                 return;
             }
         }
@@ -153,4 +209,16 @@ pub fn write_png(path: &std::path::Path, px: Vec<u8>, size: [u32; 2]) {
     e.write_header()
         .and_then(|mut w| w.write_image_data(&px))
         .expect("PNG");
+}
+
+/// Tells the engine what a terrain file covers.
+pub fn use_terrain(engine: &mut Engine, terrain: &Container) {
+    let meta = terrain.section(*b"META").expect("META");
+    let meta: serde_json::Value = serde_json::from_slice(&meta).expect("JSON");
+    let at = |i: usize| meta["bbox"][i].as_f64().expect("bbox");
+    engine.set_terrain(
+        World::from_lnglat(at(0), at(3)),
+        World::from_lnglat(at(2), at(1)),
+        meta["max_zoom"].as_u64().expect("max_zoom") as u8,
+    );
 }

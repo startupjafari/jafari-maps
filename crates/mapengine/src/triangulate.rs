@@ -43,6 +43,11 @@ fn order(a: &Pt, b: &Pt) -> Ordering {
 /// tangled input could not be resolved; nothing is appended then.
 pub fn triangulate(rings: &[&[Pt]], points: &mut Vec<Pt>, indices: &mut Vec<u32>) -> bool {
     let clamp = |p: Pt| p.map(|v| v.clamp(-LIMIT, LIMIT));
+    if let [ring] = rings
+        && convex(ring, points, indices)
+    {
+        return true;
+    }
     let mut edges: Vec<(Pt, Pt)> = Vec::with_capacity(rings.iter().map(|r| r.len()).sum());
     for ring in rings {
         for i in 0..ring.len() {
@@ -65,6 +70,35 @@ pub fn triangulate(rings: &[&[Pt]], points: &mut Vec<Pt>, indices: &mut Vec<u32>
         split_at_crossings(&mut edges);
     }
     false
+}
+
+/// The most frequent case, a plain building: a fan. False, and nothing is
+/// done, for everything that is not small and strictly convex.
+fn convex(ring: &[Pt], points: &mut Vec<Pt>, indices: &mut Vec<u32>) -> bool {
+    let n = ring.len();
+    if !(3..=8).contains(&n) || ring.iter().flatten().any(|v| v.abs() > LIMIT) {
+        return false;
+    }
+    let corner = |i: usize| cross(ring[i], ring[(i + 1) % n], ring[(i + 2) % n]);
+    let way = corner(0).signum();
+    if way == 0 || (1..n).any(|i| corner(i).signum() != way) {
+        return false;
+    }
+    // Every corner turns the same way, but a star does that too. Going around
+    // once, the ring changes between up and down twice; a star more often.
+    let steps = (0..n).map(|i| (ring[(i + 1) % n][1] - ring[i][1]).signum());
+    let steps: Vec<i32> = steps.filter(|s| *s != 0).collect();
+    let changes = (0..steps.len()).filter(|&i| steps[i] != steps[(i + 1) % steps.len()]);
+    if changes.count() != 2 {
+        return false;
+    }
+    let base = points.len() as u32;
+    points.extend_from_slice(ring);
+    for i in 1..n as u32 - 1 {
+        let (b, c) = if way > 0 { (i, i + 1) } else { (i + 1, i) };
+        indices.extend([base, base + b, base + c]);
+    }
+    true
 }
 
 /// Under the even-odd rule an edge that occurs twice is no boundary.
@@ -242,14 +276,26 @@ fn sweep(
     verts.sort_unstable_by(order);
     verts.dedup();
     let find = |p: &Pt| verts.binary_search_by(|q| order(q, p)).unwrap_or(0) as u32;
-    // Sorted by upper vertex already.
-    let ids: Vec<(u32, u32)> = edges.iter().map(|e| (find(&e.0), find(&e.1))).collect();
+    // Sorted by upper vertex already: those are found in one pass.
+    let mut upper = 0;
+    let ids: Vec<(u32, u32)> = edges
+        .iter()
+        .map(|e| {
+            while verts[upper] != e.0 {
+                upper += 1;
+            }
+            (upper as u32, find(&e.1))
+        })
+        .collect();
     let mut out = Output {
         points: &verts,
         triangles: Vec::with_capacity(verts.len()),
     };
     let mut active: Vec<Active> = Vec::new();
     let mut next = 0;
+    // Used again for every vertex, most of which have one edge down.
+    let mut down: Vec<u32> = Vec::new();
+    let mut fresh: Vec<Active> = Vec::new();
     for v in 0..verts.len() as u32 {
         let pv = verts[v as usize];
         let side = |e: &Active| cross(verts[e.a as usize], verts[e.b as usize], pv);
@@ -265,7 +311,8 @@ fn sweep(
         while next < ids.len() && ids[next].0 == v {
             next += 1;
         }
-        let mut down: Vec<u32> = ids[first..next].iter().map(|e| e.1).collect();
+        down.clear();
+        down.extend(ids[first..next].iter().map(|e| e.1));
         let dir = |b: u32| {
             let q = verts[b as usize];
             [
@@ -310,14 +357,11 @@ fn sweep(
         }
 
         let n = down.len();
-        let mut fresh: Vec<Active> = down
-            .into_iter()
-            .map(|b| Active {
-                a: v,
-                b,
-                span: None,
-            })
-            .collect();
+        fresh.extend(down.iter().map(|&b| Active {
+            a: v,
+            b,
+            span: None,
+        }));
         if n == 0 {
             if let (Some(mut l), Some(r)) = (left, right) {
                 // Both have just been touched, so neither waits for a merge.
@@ -338,7 +382,14 @@ fn sweep(
                 active[i - 1].span = Some(l);
             }
         }
-        active.splice(i..j, fresh);
+        if j - i == n {
+            // Nothing moves: the usual case, an edge that goes on.
+            for (old, new) in active[i..j].iter_mut().zip(fresh.drain(..)) {
+                *old = new;
+            }
+        } else {
+            active.splice(i..j, fresh.drain(..));
+        }
         let check =
             |k: usize| k == 0 || k >= active.len() || !crosses(&verts, &active[k - 1], &active[k]);
         if !(check(i) && check(i + n)) {
@@ -509,6 +560,34 @@ mod tests {
                 assert_eq!(hits, i32::from(inside(rings, q[0], q[1])), "{q:?}");
             }
         }
+    }
+
+    #[test]
+    fn small_rings_with_and_without_the_short_way() {
+        let mut x = 1u32;
+        let mut taken = 0;
+        for i in 0..4000 {
+            let ring: Vec<Pt> = (0..3 + i % 5)
+                .map(|_| {
+                    [0, 1].map(|_| {
+                        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        (x >> 16) as i32 % 100
+                    })
+                })
+                .collect();
+            let (mut p, mut idx) = (vec![[7, 7]], vec![]);
+            if convex(&ring, &mut p, &mut idx) {
+                taken += 1;
+                assert_eq!(area(&p, &idx), ring_area(&ring));
+                check_cover(&[&ring], &p, &idx, 100);
+            } else {
+                assert_eq!((p.len(), idx.len()), (1, 0));
+            }
+        }
+        assert!(taken > 500, "{taken}");
+        // Every corner of a star turns the same way.
+        let star: [Pt; 5] = [[50, 0], [80, 95], [2, 35], [98, 35], [20, 95]];
+        assert!(!convex(&star, &mut vec![], &mut vec![]));
     }
 
     #[test]

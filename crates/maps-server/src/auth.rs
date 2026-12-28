@@ -6,8 +6,8 @@ use crate::App;
 use crate::crypto::token_hash;
 use crate::error::{ApiError, ApiResult};
 use crate::net::{Client, OriginCheck, client_ip, ip_bucket, normalize_origin};
-use crate::store::{Account, ActorKind, ApiKey, AuditEvent, Role, Scope, now};
-use axum::extract::{Request, State};
+use crate::store::{Account, ActorKind, ApiKey, AuditEvent, Reader, Role, Scope, now};
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -38,6 +38,9 @@ pub enum Access {
     User(Role),
     /// A user with the role or a key with the scope.
     Org { role: Role, scope: Scope },
+    /// An administrator of the first organization: map data is common to all.
+    /// `change` also needs [`crate::Config::manage_data`].
+    Data { role: Role, change: bool },
 }
 
 /// The verified identity, in the request extensions.
@@ -64,6 +67,33 @@ impl Principal {
         match self {
             Self::User { account, .. } => Ok(account),
             _ => Err(ApiError::unauthorized()),
+        }
+    }
+
+    /// The account and the hash of the session token.
+    pub fn session(&self) -> ApiResult<(&Account, &[u8; 32])> {
+        match self {
+            Self::User { account, session } => Ok((account, session)),
+            _ => Err(ApiError::unauthorized()),
+        }
+    }
+
+    /// As whom this principal looks at layers. A key stands for the lowest
+    /// role that may do what its scopes allow, and is nobody by name.
+    pub fn reader(&self) -> Reader {
+        match self {
+            Self::User { account, .. } => Reader {
+                role: account.user.role,
+                user: Some(account.user.id.clone()),
+            },
+            Self::Key(k) if k.scopes.contains(&Scope::LayersWrite) => Reader {
+                role: Role::Editor,
+                user: None,
+            },
+            _ => Reader {
+                role: Role::Viewer,
+                user: None,
+            },
         }
     }
 
@@ -127,15 +157,18 @@ impl AuthCache {
         }
     }
 
-    /// Ignored when something changed since the lookup began.
-    fn put(&self, generation: u64, hash: [u8; 32], p: &Principal) {
+    /// Ignored when something changed since the lookup began. False when another
+    /// request with the same token has been first.
+    fn put(&self, generation: u64, hash: [u8; 32], p: &Principal) -> bool {
         let mut s = self.state();
+        let known = matches!(s.found.get(&hash), Some((t, _)) if t.elapsed() < CACHE_TTL);
         if s.generation == generation {
             if s.found.len() >= CACHE_MAX {
                 s.found.clear();
             }
             s.found.insert(hash, (Instant::now(), p.clone()));
         }
+        !known
     }
 }
 
@@ -277,14 +310,56 @@ async fn identify(app: &App, headers: &HeaderMap, ip: IpAddr) -> ApiResult<Princ
             app.cache.put(generation, hash, &p);
             Ok(p)
         }
-        None => {
+        None if is_key => {
             let _ = app.limiter.take(bad, BAD_AUTH_PER_MIN);
-            if is_key {
-                Err(ApiError::unauthorized())
-            } else {
-                Ok(Principal::Anonymous)
-            }
+            Err(ApiError::unauthorized())
         }
+        // A browser sends the cookie of an ended session with everything it asks
+        // for, hundreds of tiles at once. That is one bad token, not hundreds.
+        None => {
+            if app.cache.put(generation, hash, &Principal::Anonymous) {
+                let _ = app.limiter.take(bad, BAD_AUTH_PER_MIN);
+            }
+            Ok(Principal::Anonymous)
+        }
+    }
+}
+
+/// Pays for work whose size is known only when it is done: a request for a few
+/// objects is as good as free, however many there are, and one that reads half
+/// a million of them is not. Counted apart from the search, so that a map full
+/// of layers does not stop it.
+pub struct Toll(Client, u32);
+
+impl App {
+    pub fn toll(&self, p: &Principal, ip: IpAddr) -> Toll {
+        let l = &self.config.limits;
+        match p {
+            Principal::Anonymous => Toll(Client::IpWork(ip_bucket(ip)), l.ip_heavy_per_min),
+            Principal::User { account, .. } => {
+                let id = account.user.id.clone();
+                Toll(Client::UserWork(id), l.user_heavy_per_min)
+            }
+            Principal::Key(k) => Toll(Client::KeyWork(k.id.clone()), k.rate_per_min),
+        }
+    }
+}
+
+impl Toll {
+    /// Whether what was done before is paid for.
+    pub fn open(&self, app: &App) -> ApiResult<()> {
+        let r = app.limiter.owes_nothing(self.0.clone(), self.1);
+        r.map_err(|s| limited(app, s))
+    }
+
+    /// `n` is in heavy requests.
+    pub fn pay(&self, app: &App, n: f64) {
+        app.limiter.charge(self.0.clone(), self.1, n);
+    }
+
+    /// For objects read from a source: 100 000 are one heavy request.
+    pub fn pay_objects(&self, app: &App, n: u64) {
+        self.pay(app, n as f64 / 100_000.0);
     }
 }
 
@@ -298,9 +373,21 @@ fn limited(app: &App, seconds: u64) -> ApiError {
 fn check_limits(app: &App, p: &Principal, ip: IpAddr, access: Access) -> ApiResult<()> {
     let l = &app.config.limits;
     let heavy = matches!(access, Access::Map { heavy: true, .. });
+    let tile = matches!(
+        access,
+        Access::Map {
+            scope: Some(Scope::Tiles),
+            heavy: false
+        }
+    );
     let ip = ip_bucket(ip);
     let take = |c, n| app.limiter.take(c, n).map_err(|s| limited(app, s));
     match p {
+        Principal::Anonymous if tile => take(Client::IpTiles(ip), l.ip_tiles_per_min)?,
+        Principal::User { account, .. } if tile => {
+            let id = account.user.id.clone();
+            take(Client::UserTiles(id), l.user_tiles_per_min)?;
+        }
         Principal::Anonymous => {
             take(Client::Ip(ip), l.ip_per_min)?;
             if heavy {
@@ -398,7 +485,21 @@ async fn authorize(app: &App, req: &Parts, ip: IpAddr, access: Access) -> ApiRes
             }
         }
         (Access::Org { scope, .. }, Principal::Key(k)) => check_key(app, k, headers, Some(scope))?,
-        (Access::User(_), Principal::Key(_)) => return Err(ApiError::forbidden()),
+        (Access::Data { role, change }, Principal::User { account, .. }) => {
+            if account.user.role < role {
+                return Err(ApiError::forbidden());
+            }
+            if !account.first_org || (change && !app.config.manage_data) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "data_locked",
+                    "map data is managed by the first organization, when the server allows it",
+                ));
+            }
+        }
+        (Access::User(_) | Access::Data { .. }, Principal::Key(_)) => {
+            return Err(ApiError::forbidden());
+        }
         (_, Principal::Anonymous) => return Err(ApiError::unauthorized()),
     }
     Ok(p)
@@ -424,7 +525,14 @@ pub async fn guard(
     let Some(ip) = ip else {
         return ApiError::internal("the client address is unknown").into_response();
     };
-    match authorize(&app, &req, ip.0, access).await {
+    let allowed = async {
+        let p = authorize(&app, &req, ip.0, access).await?;
+        if let Some(path) = req.extensions.get::<MatchedPath>() {
+            app.check_skill(&p, path.as_str()).await?;
+        }
+        Ok::<_, ApiError>(p)
+    };
+    match allowed.await {
         Ok(p) => {
             req.extensions.insert(p);
             next.run(Request::from_parts(req, body)).await
@@ -471,12 +579,12 @@ pub async fn cors(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
         h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
         h.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            HeaderValue::from_static("etag, retry-after, x-request-id"),
+            HeaderValue::from_static("etag, retry-after, x-picture-day, x-request-id"),
         );
         if preflight {
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
-                HeaderValue::from_static("GET, POST, PUT, DELETE"),
+                HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE"),
             );
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,

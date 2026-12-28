@@ -6,7 +6,7 @@ use crate::auth::{Ip, Principal};
 use crate::crypto::{new_id, new_token, token_hash};
 use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::net::normalize_origin;
-use crate::store::{ApiKey, Role, Scope, User, UserPatch, now};
+use crate::store::{ApiKey, Origin, Role, Scope, User, UserPatch, now};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -19,6 +19,7 @@ fn user_json(u: &User) -> Value {
     json!({
         "id": u.id, "login": u.login, "name": u.name, "role": u.role, "disabled": u.disabled,
         "created": time(u.created), "last_login": u.last_login.map(time),
+        "totp": u.totp, "origin": u.origin,
     })
 }
 
@@ -57,6 +58,8 @@ pub async fn user_create(
         disabled: false,
         created: now(),
         last_login: None,
+        totp: false,
+        origin: Origin::Local,
     };
     let hash = app.hash_password(&user.login, b.password).await?;
     let e = p
@@ -77,6 +80,8 @@ pub struct EditUser {
     role: Option<Role>,
     password: Option<Zeroizing<String>>,
     disabled: Option<bool>,
+    /// Only `false`: takes away the second factor of somebody who lost it.
+    totp: Option<bool>,
 }
 
 pub async fn user_update(
@@ -92,8 +97,28 @@ pub async fn user_update(
     let mut patch = UserPatch {
         role: b.role,
         disabled: b.disabled,
+        reset_totp: b.totp == Some(false),
         ..UserPatch::default()
     };
+    if b.totp == Some(true) {
+        return Err(ApiError::bad_request(
+            "only the user can turn the second factor on",
+        ));
+    }
+    // On one's own account these would let a stolen session do without the
+    // password and the code that `/auth/…` asks for.
+    if p.account()?.user.id == id {
+        if b.password.is_some() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "use_password_change",
+                "change your own password with /auth/password",
+            ));
+        }
+        if patch.reset_totp {
+            return Err(ApiError::forbidden());
+        }
+    }
     if let Some(n) = &b.name {
         patch.name = Some(text(n, "the name", 120)?);
         changed.push("name");
@@ -110,11 +135,15 @@ pub async fn user_update(
         if !actor.manages(user.role) {
             return Err(ApiError::forbidden());
         }
+        if user.origin == Origin::Ldap {
+            return Err(crate::store::StoreError::Directory.into());
+        }
         patch.password = Some(app.hash_password(&user.login, password).await?);
         changed.push("password");
     }
     changed.extend(b.role.map(|_| "role"));
     changed.extend(b.disabled.map(|_| "disabled"));
+    changed.extend(patch.reset_totp.then_some("totp"));
     let e = p.event("user.update", ip).target(&id).details(json!({
         "fields": changed, "role": b.role, "disabled": b.disabled,
     }));
@@ -165,7 +194,7 @@ pub struct NewKey {
     #[serde(default)]
     allowed_origins: Vec<String>,
     #[serde(default)]
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    expires_at: Option<jiff::Timestamp>,
 }
 
 pub async fn key_create(
@@ -200,7 +229,7 @@ pub async fn key_create(
         return Err(ApiError::bad_request("rate_per_min must be 1 to 100000"));
     }
     let created = now();
-    let expires_at = b.expires_at.map(|t| t.timestamp());
+    let expires_at = b.expires_at.map(|t| t.as_second());
     if expires_at.is_some_and(|t| t <= created) {
         return Err(ApiError::bad_request("expires_at is in the past"));
     }

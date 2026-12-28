@@ -1,0 +1,127 @@
+[
+{
+"id_no": "1760",
+"name_en": "Rock Mosques and Associated Sacred Sites of Mangystau",
+"name_ru": "Скальные мечети и связанные с ними сакральные объекты Мангистау",
+"category": "Cultural",
+"date_inscribed": "2026",
+"danger": "false",
+"area_hectares": 91.88,
+"criteria_txt": "(ii)(iii)",
+"states_names": [
+"Kazakhstan"
+],
+"geo_point_2d": {
+"lon": 52.29632000002,
+"lat": 43.9900783333
+}
+},
+{
+"id_no": "1693",
+"name_en": "Cold Winter Deserts of Turan",
+"name_ru": "Туранские пустыни умеренного пояса",
+"category": "Natural",
+"date_inscribed": "2023",
+"danger": "false",
+"area_hectares": 3366441.0,
+"criteria_txt": "(ix)(x)",
+"states_names": [
+"Kazakhstan",
+"Uzbekistan",
+"Turkmenistan"
+],
+"geo_point_2d": {
+"lon": 63.41893650793572,
+"lat": 43.142710317471426
+}
+},
+{
+"id_no": "1490",
+"name_en": "Western Tien-Shan",
+"name_ru": "Западный Тянь-Шань",
+"category": "Natural",
+"date_inscribed": "2016",
+"danger": "false",
+"area_hectares": 503122.9,
+"criteria_txt": "(x)",
+"states_names": [
+"Kyrgyzstan",
+"Kazakhstan",
+"Uzbekistan"
+],
+"geo_point_2d": {
+"lon": 70.46974747474545,
+"lat": 42.08196969696364
+}
+},
+{
+"id_no": "1442",
+"name_en": "Silk Roads: the Routes Network of Chang'an-Tianshan Corridor",
+"name_ru": null,
+"category": "Cultural",
+"date_inscribed": "2014",
+"danger": "false",
+"area_hectares": 42668.16,
+"criteria_txt": "(ii)(iii)(v)",
+"states_names": [
+"China",
+"Kyrgyzstan",
+"Kazakhstan"
+],
+"geo_point_2d": {
+"lon": 92.13202441075154,
+"lat": 39.47981818180908
+}
+},
+{
+"id_no": "1102",
+"name_en": "Saryarka – Steppe and Lakes of Northern Kazakhstan",
+"name_ru": "Сары-Арка – степь и озера северного Казахстана",
+"category": "Natural",
+"date_inscribed": "2008",
+"danger": "false",
+"area_hectares": 450344.0,
+"criteria_txt": "(ix)(x)",
+"states_names": [
+"Kazakhstan"
+],
+"geo_point_2d": {
+"lon": 65.02577777778001,
+"lat": 51.345888888880005
+}
+},
+{
+"id_no": "1145",
+"name_en": "Petroglyphs of the Archaeological Landscape of Tanbaly",
+"name_ru": "Петроглифы археологического ландшафта Танбалы",
+"category": "Cultural",
+"date_inscribed": "2004",
+"danger": "false",
+"area_hectares": 900.0,
+"criteria_txt": "(iii)",
+"states_names": [
+"Kazakhstan"
+],
+"geo_point_2d": {
+"lon": 75.535,
+"lat": 43.80333333
+}
+},
+{
+"id_no": "1103",
+"name_en": "Mausoleum of Khoja Ahmed Yasawi",
+"name_ru": "Мавзолей Ходжи Ахмеда Яссави (город Туркестан)",
+"category": "Cultural",
+"date_inscribed": "2003",
+"danger": "false",
+"area_hectares": 0.55,
+"criteria_txt": "(i)(iii)(iv)",
+"states_names": [
+"Kazakhstan"
+],
+"geo_point_2d": {
+"lon": 68.2710555556,
+"lat": 43.2976944444
+}
+}
+]

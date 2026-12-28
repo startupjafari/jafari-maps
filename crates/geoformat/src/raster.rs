@@ -17,6 +17,9 @@ pub const SAMPLES: usize = CELLS + 1;
 pub const MAX_ZOOM: u8 = 13;
 
 const VERSION: u8 = 1;
+/// First bytes of blobs since version 2; a blob of version 1 starts with its
+/// raw size, which is never zero.
+const DENSE: [u8; 2] = [0, 2];
 #[cfg(feature = "native")]
 const PLAIN: u8 = 0;
 const WITH_MASK: u8 = 1;
@@ -122,7 +125,76 @@ impl HeightTile {
         codec::compress(&raw, level)
     }
 
+    /// A fifth smaller than [`HeightTile::encode`] and without loss to it when
+    /// `coarse` is 1; else inner heights are rounded to so many steps. The
+    /// edges never are: the neighbours have them too. Programs before 1.1
+    /// refuse such a blob.
+    #[cfg(feature = "native")]
+    pub fn encode_dense(&self, step_cm: u16, coarse: u8) -> Result<Vec<u8>> {
+        if step_cm == 0 || coarse == 0 || !self.has_data() {
+            return Err(Error::Invalid("nothing to encode"));
+        }
+        let (step, k) = (f64::from(step_cm), f64::from(coarse));
+        let limit = (LIMIT / i64::from(step_cm)) as i32;
+        let grid: Vec<Option<i32>> = (self.heights.iter().enumerate())
+            .map(|(i, h)| {
+                let unit = if crate::relief::on_edge(i) { 1.0 } else { k };
+                let most = f64::from(limit) - unit;
+                (!h.is_nan()).then(|| {
+                    let steps = (f64::from(*h) * 100.0 / step).clamp(-most, most);
+                    ((steps / unit).round() * unit) as i32
+                })
+            })
+            .collect();
+        let masked = grid.iter().any(Option::is_none);
+        let mut out = DENSE.to_vec();
+        out.push(if masked { WITH_MASK } else { PLAIN });
+        varint::put(&mut out, u64::from(step_cm));
+        out.push(coarse);
+        out.extend(crate::relief::encode(&grid, coarse.into(), limit)?);
+        Ok(out)
+    }
+
+    fn decode_dense(blob: &[u8]) -> Result<Self> {
+        let mut c = Cursor::new(blob);
+        let (flags, step, coarse) = (c.u8()?, c.varint()?, c.u8()?);
+        if flags > WITH_MASK {
+            return Err(Error::Invalid("unknown terrain tile flags"));
+        }
+        if step == 0 || step > u64::from(u16::MAX) || coarse == 0 {
+            return Err(Error::Invalid("bad terrain step"));
+        }
+        let limit = (LIMIT / step as i64) as i32;
+        let data = c.take(c.remaining())?;
+        let grid = crate::relief::decode(data, coarse.into(), flags == WITH_MASK, limit)?;
+        let height = |v: &Option<i32>| match v {
+            Some(v) => (f64::from(*v) * step as f64 / 100.0) as f32,
+            None => f32::NAN,
+        };
+        Ok(Self {
+            heights: grid.iter().map(height).collect(),
+        })
+    }
+
+    /// The step of the heights of a blob, centimetres.
+    pub fn step_cm(blob: &[u8]) -> Result<u16> {
+        let step = match blob {
+            [0, 2, _, rest @ ..] => Cursor::new(rest).varint()?,
+            [0, ..] => return Err(Error::Invalid("unknown terrain tile version")),
+            _ => {
+                let raw = codec::decompress(blob)?;
+                Cursor::new(raw.get(2..).unwrap_or(&[])).varint()?
+            }
+        };
+        u16::try_from(step).map_err(|_| Error::Invalid("bad terrain step"))
+    }
+
     pub fn decode(blob: &[u8]) -> Result<Self> {
+        match blob {
+            [0, 2, rest @ ..] => return Self::decode_dense(rest),
+            [0, ..] => return Err(Error::Invalid("unknown terrain tile version")),
+            _ => {}
+        }
         let raw = codec::decompress(blob)?;
         let mut c = Cursor::new(&raw);
         if c.u8()? != VERSION {
@@ -188,18 +260,15 @@ pub fn locate(at: Coord, z: u8) -> (TileId, f64, f64) {
     (tile, part(u64::from(p.x), x), part(u64::from(p.y), y))
 }
 
-/// Height from the deepest tile that knows the point. For many points in a row
-/// keep the decoded tiles instead.
+/// Height from the deepest zoom of the file. Coarser tiles are for drawing only:
+/// their averages reach kilometres beyond the edge of the data. For many points
+/// in a row keep the decoded tiles instead.
 pub fn height_at(set: &BlobReader<'_>, max_zoom: u8, at: Coord) -> Result<Option<f32>> {
-    for z in (0..=max_zoom.min(MAX_ZOOM)).rev() {
-        let (tile, u, v) = locate(at, z);
-        if let Some(blob) = set.get(tile.key())?
-            && let Some(h) = HeightTile::decode(blob)?.sample(u, v)
-        {
-            return Ok(Some(h));
-        }
+    let (tile, u, v) = locate(at, max_zoom.min(MAX_ZOOM));
+    match set.get(tile.key())? {
+        Some(blob) => Ok(HeightTile::decode(blob)?.sample(u, v)),
+        None => Ok(None),
     }
-    Ok(None)
 }
 
 #[cfg(all(test, feature = "native"))]
@@ -282,12 +351,11 @@ mod tests {
         let file = Container::open(&path, FileKind::Raster).unwrap();
         let set = file.blobs(BLOBS).unwrap();
         let want = hills(false).sample(u, v).unwrap();
-        // Zoom 11 has nothing there: a coarser one answers.
-        let got = height_at(&set, 11, peak).unwrap().unwrap();
+        let got = height_at(&set, 9, peak).unwrap().unwrap();
         assert!((want - got).abs() < 0.1);
-        assert_eq!(
-            height_at(&set, 11, Coord::from_degrees(10.0, 10.0)).unwrap(),
-            None
-        );
+        // A deeper zoom without the tile is unknown, not a coarse guess.
+        assert_eq!(height_at(&set, 11, peak).unwrap(), None);
+        let far = Coord::from_degrees(10.0, 10.0);
+        assert_eq!(height_at(&set, 9, far).unwrap(), None);
     }
 }

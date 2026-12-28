@@ -125,7 +125,9 @@ pub fn pick(
                     let dm = f.int(keys::HEIGHT).unwrap_or(65).clamp(0, 30_000) as f64;
                     let h = dm / 10.0 / view.meters_per_pixel() * growth;
                     // The line of sight over the ground from the foot to the roof.
-                    let top = view.unproject_plane(screen, h).map_or(p, unit);
+                    let top = view
+                        .unproject_plane(screen, view.height(ground) + h)
+                        .map_or(p, unit);
                     if let Some(t) = entry(&f.parts, p, top) {
                         out.push((base + t * dm * 1e-3 + nth, f));
                     }

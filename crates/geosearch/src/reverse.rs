@@ -4,10 +4,12 @@
 use crate::api::Hit;
 use crate::area::point_segment;
 use crate::format::*;
-use crate::index::{SearchIndex, View, is_settlement, lang_index};
+use crate::index::{Answer, SearchIndex, View, is_settlement, lang_index, metres};
 use geocore::varint::Cursor;
 use geocore::{Class, Coord};
 use geoformat::Result;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 /// How far an object may be and still describe the point, metres.
 const HOUSE_REACH: f64 = 150.0;
@@ -16,17 +18,17 @@ const STREET_REACH: f64 = 500.0;
 /// Entries read for one request, whatever the file says.
 const MAX_ENTRIES: usize = 100_000;
 
-enum What {
+pub(crate) enum What {
     House(u32),
     Object,
     Street,
 }
 
-struct Near {
-    order: f64,
-    distance: f64,
-    doc: u32,
-    what: What,
+pub(crate) struct Near {
+    pub order: f64,
+    pub distance: f64,
+    pub doc: u32,
+    pub what: What,
 }
 
 /// Local plane around a point, metres.
@@ -48,7 +50,39 @@ impl SearchIndex {
     /// What is at a point: the nearest house, organisations and street by
     /// distance, then the settlement or the district.
     pub fn reverse(&self, at: Coord, lang: &str, limit: usize) -> Result<Vec<Hit>> {
-        self.reverse_in(&self.view()?, at, lang_index(lang), limit.clamp(1, 50))
+        let list = self.reverse_in(&self.view()?, at, lang_index(lang), limit.clamp(1, 50))?;
+        Ok(list.into_iter().map(|a| a.hit).collect())
+    }
+
+    /// The settlement whose centre is nearest, however far it is.
+    pub fn nearest_settlement(&self, at: Coord, lang: &str) -> Result<Option<Hit>> {
+        self.nearest_settlement_of(at, lang, |_| true)
+    }
+
+    /// The nearest settlement that suits.
+    pub(crate) fn nearest_settlement_of(
+        &self,
+        at: Coord,
+        lang: &str,
+        suits: impl Fn(&Hit) -> bool,
+    ) -> Result<Option<Hit>> {
+        let v = self.view()?;
+        // Millimetres have an order, unlike floats.
+        let mut near: BinaryHeap<_> = v
+            .places
+            .iter()
+            .map(|p| {
+                let d = metres(at, Coord::new(p.lon, p.lat));
+                Reverse(((d * 1000.0) as u64, p.doc))
+            })
+            .collect();
+        while let Some(Reverse((_, doc))) = near.pop() {
+            let hit = v.hit(doc, lang_index(lang), Some(at), 0.3)?;
+            if suits(&hit) {
+                return Ok(Some(hit));
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn reverse_in(
@@ -57,10 +91,10 @@ impl SearchIndex {
         at: Coord,
         lang: usize,
         limit: usize,
-    ) -> Result<Vec<Hit>> {
+    ) -> Result<Vec<Answer>> {
         let mut near = around(v, at)?;
         near.sort_by(|a, b| a.order.total_cmp(&b.order).then(a.doc.cmp(&b.doc)));
-        let mut hits: Vec<Hit> = Vec::new();
+        let mut hits: Vec<Answer> = Vec::new();
         // The settlement keeps a place at the end of the list, the nearest
         // street before it: a row of houses must not push them out.
         let room = limit.saturating_sub(1).max(1);
@@ -76,32 +110,30 @@ impl SearchIndex {
             }
             street_waits &= !street;
             let score = (1.0 - n.order / (STREET_REACH * 2.0)) as f32;
-            let mut hit = match n.what {
+            let mut a = match n.what {
                 What::House(index) => {
-                    let list = v.record(n.doc)?.houses;
-                    let house = match list {
-                        Some(l) => HouseIter::new(v.houses.get(l)?).nth(index as usize),
-                        None => None,
-                    };
-                    let Some(house) = house.transpose()? else {
+                    let Some(house) = v.house(n.doc, index)? else {
                         continue;
                     };
-                    v.house_hit(n.doc, &house, lang, Some(at), score)?
+                    v.house_answer(n.doc, &house, lang, Some(at), score)?
                 }
-                What::Object | What::Street => v.hit(n.doc, lang, Some(at), score)?,
+                What::Object | What::Street => v.answer(n.doc, lang, Some(at), score)?,
             };
-            hit.distance = Some((n.distance * 10.0).round() / 10.0);
-            let same = |h: &Hit| h.name == hit.name && h.address == hit.address;
+            a.hit.distance = Some((n.distance * 10.0).round() / 10.0);
+            let same = |h: &Answer| h.hit.name == a.hit.name && h.hit.address == a.hit.address;
             if !hits.iter().any(same) {
-                hits.push(hit);
+                hits.push(a);
             }
         }
         if hits.len() < limit
             && let Some(place) = settlement(v, at)
         {
-            let hit = v.hit(place, lang, Some(at), 0.3)?;
-            if !hits.iter().any(|h| h.id == hit.id) {
-                hits.push(hit);
+            let mut a = v.answer(place, lang, Some(at), 0.3)?;
+            if let Some(u) = v.unit(place).filter(|_| v.is_unit_for(place, at, false)) {
+                a.hit = v.unit_hit(u, lang, Some(at), 0.3)?;
+            }
+            if !hits.iter().any(|h| h.hit.id == a.hit.id) {
+                hits.push(a);
             }
         }
         Ok(hits)
@@ -109,19 +141,20 @@ impl SearchIndex {
 }
 
 /// The settlement of a point, else the smallest known unit.
-fn settlement(v: &View, at: Coord) -> Option<u32> {
+pub(crate) fn settlement(v: &View, at: Coord) -> Option<u32> {
     let mut areas: Vec<_> = v.areas.at(at).map(|h| (h.level, h.doc)).collect();
     areas.sort_unstable_by(|a, b| b.cmp(a));
-    areas
+    let around = areas
         .iter()
         .find(|a| is_settlement(v.class(a.1)))
-        .map(|a| a.1)
-        .or_else(|| nearest_place(v.places, at))
+        .map(|a| a.1);
+    let border = |doc: u32| v.areas.heads.iter().any(|h| h.doc == doc);
+    settlement_at(v.places, at, around, &border)
         .or_else(|| areas.first().map(|a| a.1))
         .filter(|d| (*d as usize) < v.docs.len())
 }
 
-fn around(v: &View, at: Coord) -> Result<Vec<Near>> {
+pub(crate) fn around(v: &View, at: Coord) -> Result<Vec<Near>> {
     let plane = Plane {
         at,
         k: at.lat_deg().to_radians().cos().max(0.01),

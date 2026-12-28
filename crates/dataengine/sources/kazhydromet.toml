@@ -1,0 +1,39 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "kazhydromet"
+readiness = "needs_agreement"
+group = "live"
+theme = "weather"
+color = "#228be6"
+icon = "cloud-sun"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Қазгидромет: ауа райы, су, ауа сапасы"
+ru = "Казгидромет: погода, вода, качество воздуха"
+en = "Kazhydromet: weather, water, air quality"
+
+[about]
+kk = "Ұлттық гидрометеорологиялық қызмет: метеостанциялар, гидробекеттер, ауаны бақылау бекеттері, ескертулер."
+ru = "Национальная гидрометеослужба: метеостанции, гидропосты, посты наблюдения за воздухом, предупреждения."
+en = "National hydrometeorological service: weather stations, river gauges, air monitoring posts, warnings."
+
+[reason]
+kk = "Құжатталған ашық API табылмады, деректер ақылы прейскурант бойынша беріледі. Келісімшарт жасап, жүктеу мекенжайын алу керек."
+ru = "Документированного открытого API не найдено, данные отпускаются по прейскуранту. Нужен договор, в котором согласованы адрес и формат выгрузки."
+en = "No documented open API was found; data is supplied at listed prices. An agreement with an address and a format of delivery is needed."
+
+[license]
+id = "LicenseRef-Kazhydromet"
+attribution = "РГП «Казгидромет»"
+url = "https://www.kazhydromet.kz/ru/uslugi/preyskurant"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

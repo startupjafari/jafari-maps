@@ -11,7 +11,7 @@ export interface TileSink {
 
 /** Turns a blob into GPU-ready arrays. */
 export interface Preparer {
-  prepare(zoom: number, blob: ArrayBuffer): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }>;
+  prepare(zoom: number, blob: ArrayBuffer, x: number, y: number): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }>;
   close(): void;
 }
 
@@ -19,6 +19,8 @@ export interface Preparer {
 export class BadTile extends Error {}
 
 const PARALLEL = 10;
+/** Added to the zoom, and to the frame that it carries, of a job of `WorkerPool`: an image file instead of a tile. */
+export const PICTURE = 96;
 
 interface Attempt {
   failures: number;
@@ -26,7 +28,10 @@ interface Attempt {
   after: number;
 }
 
-/** Keeps downloads equal to what the engine wants at the moment. */
+/**
+ * Keeps downloads equal to what the engine wants at the moment. The zoom of a tile also carries its kind (see
+ * `Map.wanted` in mapengine-wasm); only the URL and the worker need to know.
+ */
 export class TileLoader {
   private readonly active = new Map<TileKey, AbortController>();
   private readonly retry = new Map<TileKey, Attempt>();
@@ -35,6 +40,8 @@ export class TileLoader {
   private wanted: Uint32Array = new Uint32Array();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
+  /** The server asked to wait: until then nothing is asked for, not only the refused tile. */
+  private quiet = 0;
   /** One report per outage, not one per tile. */
   private failing = false;
 
@@ -45,6 +52,7 @@ export class TileLoader {
     private readonly sink: TileSink,
     private readonly request: typeof fetch = (...a) => fetch(...a),
     private readonly clock: () => number = () => performance.now(),
+    private readonly parallel = PARALLEL,
   ) {}
 
   /** `wanted` is z, x, y, … with the most important tile first. */
@@ -66,6 +74,7 @@ export class TileLoader {
   /** The network is back or the user signed in: do not wait any longer. */
   retryNow(): void {
     for (const a of this.retry.values()) a.after = 0;
+    this.quiet = 0;
     this.pump();
   }
 
@@ -81,8 +90,12 @@ export class TileLoader {
     if (this.closed) return;
     clearTimeout(this.timer);
     const now = this.clock();
+    if (this.quiet > now) {
+      this.timer = setTimeout(() => this.pump(), Math.max(this.quiet - now, 20));
+      return;
+    }
     let next = Infinity;
-    for (let i = 0; i < this.wanted.length && this.active.size < PARALLEL; i += 3) {
+    for (let i = 0; i < this.wanted.length && this.active.size < this.parallel; i += 3) {
       const [z, x, y] = [this.wanted[i]!, this.wanted[i + 1]!, this.wanted[i + 2]!];
       const key = `${z}/${x}/${y}`;
       if (this.active.has(key) || this.settled.has(key)) continue;
@@ -103,9 +116,17 @@ export class TileLoader {
         if (current()) this.done(key, () => this.sink.empty(z, x, y));
         return;
       }
+      if (res.status === 429) {
+        const wait = Number(res.headers.get('retry-after')) || 1;
+        this.quiet = Math.max(this.quiet, this.clock() + Math.min(wait, 60) * 1000);
+        // Not a failure of the tile, and nothing to report: it comes a little later.
+        if (current()) this.active.delete(key);
+        this.pump();
+        return;
+      }
       if (!res.ok) throw new HttpError(res.status);
       const raw = await res.arrayBuffer();
-      const { prepared, blob } = await this.preparer.prepare(z, raw);
+      const { prepared, blob } = await this.preparer.prepare(z, raw, x, y);
       // A tile that went out of sight meanwhile is still worth keeping.
       if (this.closed) return;
       if (current()) this.active.delete(key);
@@ -115,7 +136,7 @@ export class TileLoader {
       this.active.delete(key);
       if (e instanceof BadTile) {
         this.done(key, () => this.sink.broken(z, x, y));
-        this.sink.error({ code: 'tile', message: `Tile ${key} is damaged: ${e.message}` });
+        this.sink.error({ code: 'tile', message: `Tile ${title(z, x, y)} is damaged: ${e.message}` });
         return;
       }
       const failures = (this.retry.get(key)?.failures ?? 0) + 1;
@@ -123,7 +144,7 @@ export class TileLoader {
       if (!this.failing) {
         this.failing = true;
         const denied = e instanceof HttpError && (e.status === 401 || e.status === 403);
-        this.sink.error({ code: denied ? 'unauthorized' : 'network', message: `Tile ${key}: ${(e as Error).message}` });
+        this.sink.error({ code: denied ? 'unauthorized' : 'network', message: `Tile ${title(z, x, y)}: ${(e as Error).message}` });
       }
       this.pump();
     }
@@ -137,6 +158,10 @@ export class TileLoader {
     tell();
     this.pump();
   }
+}
+
+function title(z: number, x: number, y: number): string {
+  return `${['', 'north ', 'south '][z >> 7] ?? ''}${['', 'terrain ', 'contours '][(z >> 5) & 3] ?? ''}${z & 31}/${x}/${y}`;
 }
 
 class HttpError extends Error {
@@ -159,7 +184,8 @@ export class WorkerPool implements Preparer {
   private readonly jobs = new Map<number, { ok(r: { prepared: Uint8Array; blob: ArrayBuffer }): void; fail(e: Error): void }>();
   private next = 0;
 
-  constructor(count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
+  /** `terrainZooms` are the deepest ones with heights in the frames, `radius` that of another body than the Earth. */
+  constructor(private readonly terrainZooms: readonly number[] = [], private readonly radius = 0, count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
     for (let i = 0; i < count; i++) {
       const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
       const entry = { worker, busy: 0 };
@@ -181,13 +207,13 @@ export class WorkerPool implements Preparer {
     }
   }
 
-  prepare(zoom: number, blob: ArrayBuffer): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }> {
+  prepare(zoom: number, blob: ArrayBuffer, x: number, y: number): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }> {
     const entry = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a));
     entry.busy++;
     const id = this.next++;
     return new Promise((ok, fail) => {
       this.jobs.set(id, { ok, fail });
-      entry.worker.postMessage({ id, zoom, blob }, [blob]);
+      entry.worker.postMessage({ id, zoom, x, y, source: Math.min(zoom & 31, this.terrainZooms[zoom >> 7] ?? 0), radius: this.radius, blob }, [blob]);
     });
   }
 

@@ -49,9 +49,9 @@ fn straight_way_and_exact_geometry() {
         assert!(b.passes(&r, 300.0, 40.0));
         assert_eq!(r.geometry.len(), 3);
         assert!(near(r.distance, 302.7 + 402.0, 1.0), "{}", r.distance);
-        // The middle vertex is the one from the source, to the last digit.
-        let v = m.position(300.0, 40.0).map(|x| (x * 1e7).round() / 1e7);
-        assert_eq!(r.geometry[1], v);
+        // Inner vertices are kept to 1e-6 of a degree, 11 cm.
+        let v = m.position(300.0, 40.0).map(|x| (x * 1e6).round() / 1e6);
+        assert!((0..2).all(|k| near(r.geometry[1][k], v[k], 1e-9)));
         let sum: f64 = r.legs[0].steps.iter().map(|s| s.distance).sum();
         assert!(near(sum, r.distance, 0.05));
     }
@@ -226,6 +226,9 @@ fn start_and_finish_on_one_segment() {
         }
         let r = b.route(p, &[(600.0, 0.0), (600.0, 0.0)]);
         assert!(r.distance < 0.1 && r.geometry.len() >= 2);
+        let mut same = b.request(p, &[(600.0, 0.0), (600.0, 0.0)]);
+        same.alternatives = 2;
+        assert_eq!(b.router.route(&same).expect("route").routes.len(), 1);
     }
     // On a one-way street the finish behind needs a trip around the block.
     let b = ladder("highway=residential oneway=yes", "highway=residential").build();
@@ -567,5 +570,143 @@ fn alternatives_are_different_and_reasonable() {
         }
         q.alternatives = 0;
         assert_eq!(b.router.route(&q).unwrap().routes.len(), 1);
+    }
+}
+
+#[test]
+fn the_fastest_route_comes_first() {
+    // The search prefers a quiet street although the main road is faster.
+    let mut m = Map::default();
+    m.node(1, 0.0, 0.0, "")
+        .node(2, 2000.0, 0.0, "")
+        .node(3, 1000.0, 400.0, "")
+        .node(4, -300.0, 0.0, "")
+        .node(5, 2300.0, 0.0, "")
+        // Side streets keep both roads in the index.
+        .node(6, 1000.0, 0.0, "")
+        .node(7, 1000.0, -200.0, "")
+        .node(8, 1000.0, 600.0, "")
+        .way(5, &[6, 7], "highway=residential")
+        .way(6, &[3, 8], "highway=residential")
+        .way(1, &[1, 6, 2], "highway=primary name=Main")
+        .way(2, &[1, 3, 2], "highway=residential name=Quiet")
+        .way(3, &[4, 1], "highway=residential")
+        .way(4, &[2, 5], "highway=residential");
+    let b = m.build();
+    let mut q = b.request(BIKE, &[(-200.0, 0.0), (2200.0, 0.0)]);
+    let alone = b.router.route(&q).unwrap().routes.remove(0);
+    assert!(b.passes(&alone, 1000.0, 400.0));
+    q.alternatives = 2;
+    let both = b.router.route(&q).unwrap().routes;
+    assert_eq!(both.len(), 2);
+    assert!(!b.passes(&both[0], 1000.0, 400.0));
+    assert!(both[0].duration < both[1].duration);
+    assert_eq!(both[1], alone);
+}
+
+#[test]
+fn a_private_gate_is_not_offered_as_faster() {
+    let mut m = Map::default();
+    m.node(1, 0.0, 0.0, "")
+        .node(2, 2000.0, 0.0, "")
+        .node(3, 1000.0, 400.0, "")
+        .node(6, 1000.0, 0.0, "barrier=gate access=private")
+        .node(4, -300.0, 0.0, "")
+        .node(5, 2300.0, 0.0, "")
+        .way(1, &[1, 6, 2], "highway=residential name=Main")
+        .way(2, &[1, 3, 2], "highway=residential name=Quiet")
+        .way(3, &[4, 1], "highway=residential")
+        .way(4, &[2, 5], "highway=residential");
+    let b = m.build();
+    for p in Profile::ALL {
+        let mut q = b.request(p, &[(-200.0, 0.0), (2200.0, 0.0)]);
+        q.alternatives = 2;
+        let routes = b.router.route(&q).unwrap().routes;
+        assert!(routes.iter().all(|r| b.passes(r, 1000.0, 400.0)), "{p:?}");
+    }
+}
+
+/// Two neighbours are cut out of one world; both find the same gate, though
+/// the point before the border is no junction by itself.
+#[test]
+fn roads_over_a_border_are_found_in_both_countries() {
+    let half = |west: bool| {
+        let mut m = common::Map::default();
+        for (id, x, y) in [
+            (1, 0.0, 0.0),
+            (2, 400.0, 0.0),
+            (3, 600.0, 50.0),
+            (4, 1000.0, 0.0),
+            (11, 500.0, -500.0),
+            (12, 500.0, 300.0),
+            (13, 450.0, 900.0),
+        ] {
+            m.node(id, x, y, "");
+        }
+        m.way(100, &[1, 2, 3, 4], "highway=primary");
+        // A path that meets the border in a point of it, and one along it.
+        m.node(21, 300.0, 300.0, "").node(22, 700.0, 300.0, "");
+        m.way(101, &[21, 12, 22], "highway=path");
+        m.way(102, &[12, 13], "highway=path");
+        m.way(200, &[11, 12, 13], "");
+        m.relation(
+            1,
+            &[(1, 200, "outer")],
+            "type=boundary boundary=administrative admin_level=2",
+        );
+        // What only one of them has.
+        let x = if west { -300.0 } else { 1300.0 };
+        m.node(31, x, 0.0, "");
+        m.way(103, &[31, if west { 1 } else { 4 }], "highway=primary");
+        m.build()
+    };
+    let (west, east) = (half(true), half(false));
+    let gates = west.router.gates().unwrap();
+    let nodes: Vec<_> = gates.iter().map(|g| g.nodes).collect();
+    assert_eq!(nodes, [[2, 3], [12, 22], [21, 12]]);
+    let other = east.router.gates().unwrap();
+    for (a, b) in gates.iter().zip(&other) {
+        assert_eq!((a.nodes, a.open, a.class), (b.nodes, b.open, b.class));
+        assert_eq!(a.positions, b.positions);
+    }
+    assert!(gates[0].is_open(CAR, false) && gates[0].is_open(CAR, true));
+    assert!(!gates[1].is_open(CAR, false) && gates[1].is_open(Profile::Foot, false));
+    // The first half of the way in one graph, the second in the other.
+    let p = gates[0].positions;
+    let mid = [
+        f64::midpoint(p[0][0], p[1][0]),
+        f64::midpoint(p[0][1], p[1][1]),
+    ];
+    for (b, end) in [(&west, -300.0), (&east, 1300.0)] {
+        let mut q = b.request(CAR, &[(end, 0.0), (0.0, 0.0)]);
+        q.points[1] = mid;
+        let r = b.router.route(&q).unwrap();
+        assert!(r.waypoints[1].distance < 0.2);
+    }
+}
+
+#[test]
+fn a_ferry_is_announced() {
+    let mut m = common::Map::default();
+    for (id, x) in [(1, 0.0), (2, 500.0), (3, 2500.0), (4, 3000.0)] {
+        m.node(id, x, 0.0, "");
+    }
+    m.way(1, &[1, 2], "highway=primary name=West");
+    m.way(
+        2,
+        &[2, 3],
+        "route=ferry motor_vehicle=yes foot=yes bicycle=yes",
+    );
+    m.way(3, &[3, 4], "highway=primary name=East");
+    let b = m.build();
+    for p in Profile::ALL {
+        let r = b.route(p, &[(50.0, 0.0), (2950.0, 0.0)]);
+        let steps = &r.legs[0].steps;
+        let said: Vec<_> = steps.iter().map(|s| &s.instruction[..]).collect();
+        assert_eq!(said[1], "Take the ferry", "{p:?}");
+        assert!(
+            p == Profile::Foot || said[2] == "Continue on East",
+            "{said:?}"
+        );
     }
 }

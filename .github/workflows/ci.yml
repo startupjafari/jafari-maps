@@ -4,12 +4,14 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  # The same checks before a release.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -29,6 +31,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Definitions of the sources of open data, without a network
+        run: cargo run --locked -p datahub -- --dir "$RUNNER_TEMP/hub" sources check
 
   web:
     name: SDK and Web
@@ -54,14 +58,61 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
-      - run: shellcheck deploy.sh
+      - run: shellcheck deploy.sh deployments/*.sh
+      - run: deployments/test-send.sh
+      - run: deployments/release-check.sh
+      - name: Compose files
+        run: |
+          cd deployments/docker
+          export MAPS_DATA=/srv MAPS_CA=/srv/ca.crt MAPS_LDAP=/srv MAPS_LDAP_HOST=dc.example.kz
+          # shellcheck disable=SC2086 # several words on purpose
+          for more in "" "-f compose.airgap.yml" "-f compose.manage.yml" "-f compose.ldap.yml" "-f compose.ca.yml" \
+            "-f compose.airgap.yml -f compose.ldap.yml -f compose.airgap-ldap.yml"; do
+            docker compose -f compose.yml $more config -q
+          done
+          HUB_DIR=/srv HUB_KEY=/srv/package.key docker compose -f compose.hub.yml config -q
+          HUB_DIR=/srv HUB_KEY=/srv/package.key HUB_TLS=/srv/tls docker compose -f compose.hub.yml -f compose.hub-tls.yml config -q
+          HUB_DIR=/srv HUB_KEY=/srv/package.key HUB_TLS=/srv/tls docker compose -f compose.hub.yml -f compose.hub-tls.yml -f compose.hub-tokens.yml config -q
+      - name: Kubernetes manifests against the published schemas
+        run: |
+          printf 'ci AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' >deployments/kubernetes/install-map/trusted.pub
+          for d in server manage-data on-premise hub hub-tls hub-tokens install-map; do
+            kubectl kustomize "deployments/kubernetes/$d" | docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary
+          done
+          rm deployments/kubernetes/install-map/trusted.pub
+      - name: Prometheus rules
+        run: >
+          docker run --rm --entrypoint promtool -v "$PWD/deployments/monitoring:/m:ro"
+          prom/prometheus:v3.7.0 check rules /m/rules.yml
 
-  image:
-    name: Container image
+  bundle:
+    name: Container image, bundle, SBOM, installation without a network
     runs-on: ubuntu-latest
     needs: [rust, web]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - run: docker build -f deployments/docker/Dockerfile -t jafari-maps:ci .
-      - run: docker run --rm jafari-maps:ci --version
+      # The SBOM is read from the downloaded sources of the dependencies.
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ./deploy.sh bundle
+      - name: Both programs start in the image without a network
+        run: |
+          tag=jafari-maps:$(./deploy.sh config | sed -n 's/^DEPLOY_IMAGE_TAG=//p')
+          docker run --rm --network none "$tag" --version
+          docker run --rm --network none --entrypoint jmaps-hub "$tag" --version
+      # Without a map: it is not in the repository. With one, the whole work in
+      # isolation is checked: docs/INSTALL.md.
+      - run: >
+          deployments/test-install.sh .deploy/bundles/jafari-maps-*-linux-x86_64
+          .deploy/release.key rust:1.100-trixie
+      # Signed with a key of this run only: an example, not a release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: .deploy/bundles/jafari-maps-*-linux-x86_64/licenses/

@@ -1,0 +1,114 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "emsc-earthquakes"
+readiness = "ready"
+group = "live"
+theme = "earthquakes"
+color = "#e8590c"
+icon = "activity"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+page = "https://www.seismicportal.eu/eventdetails.html?unid={id}"
+
+[names]
+kk = "Жер сілкіністері (EMSC)"
+ru = "Землетрясения (ЕМСЦ)"
+en = "Earthquakes (EMSC)"
+
+[about]
+kk = "Еуропа-Жерорта теңізі сейсмологиялық орталығының каталогы, соңғы 30 күн. USGS-ке қарағанда әлсіз сілкіністер көбірек; екі қабат бірге қосылса, ортақ сілкініс картада бір рет көрсетіледі, ал карточкада екі каталогтың да мәліметі бар."
+ru = "Каталог Европейско-Средиземноморского сейсмологического центра за последние 30 дней. Слабых землетрясений больше, чем у USGS; когда включены оба слоя, общее событие стоит на карте один раз, а в карточке есть сведения обоих каталогов."
+en = "Catalogue of the European-Mediterranean Seismological Centre for the last 30 days. It has more weak earthquakes than USGS; when both layers are on, an event they share is on the map once, and its card has what both catalogues say."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "EMSC-CSEM SeismicPortal, https://www.seismicportal.eu"
+url = "https://www.seismicportal.eu/terms.html"
+store = true
+redistribute = true
+commercial = true
+
+[same_event]
+group = "earthquakes"
+rank = 2
+# Measured on 76 pairs of 30 days: docs/SOURCES.md
+within_seconds = 10
+within_km = 100.0
+within = { magnitude = 1.5 }
+
+# Our rule by magnitude, not a warning of the seismologists.
+[event]
+kind = "earthquake"
+severity = { path = "magnitude", steps = [[-10.0, "info"], [4.5, "warning"], [6.0, "critical"]] }
+
+[request]
+format = "geojson"
+urls = ["https://www.seismicportal.eu/fdsnws/event/1/query?format=json&orderby=time&limit=2000&start={since}&minlat={south}&maxlat={north}&minlon={west}&maxlon={east}"]
+window = "30d"
+max_bytes = 20000000
+
+[schedule]
+every = "15m"
+fresh_for = "6h"
+at_least = "5m"
+
+[mapping]
+id = "id"
+name = { en = "properties.flynn_region" }
+observed = ["properties.time"]
+observed_format = "rfc3339"
+# Known and suspected earthquakes; without explosions in mines.
+only = { "properties.evtype" = ["ke", "se"] }
+classes = { path = "properties.mag", steps = [[-10.0, "m0"], [3.0, "m3"], [4.0, "m4"], [5.0, "m5"], [6.0, "m6"], [7.0, "m7"]] }
+
+[[mapping.props]]
+id = "magnitude"
+path = "properties.mag"
+names = { kk = "Магнитуда", ru = "Магнитуда", en = "Magnitude" }
+
+[[mapping.props]]
+id = "depth"
+path = "properties.depth"
+unit = "km"
+names = { kk = "Тереңдігі", ru = "Глубина", en = "Depth" }
+
+[[mapping.props]]
+id = "agency"
+path = "properties.auth"
+names = { kk = "Мәлімет көзі", ru = "Кто сообщил", en = "Reported by" }
+
+[[categories]]
+id = "m0"
+names = { kk = "3-тен төмен", ru = "Менее 3", en = "Below 3" }
+color = "#ffd43b"
+size = 8
+
+[[categories]]
+id = "m3"
+names = { kk = "3–3,9", ru = "3–3,9", en = "3–3.9" }
+color = "#ffa94d"
+size = 11
+
+[[categories]]
+id = "m4"
+names = { kk = "4–4,9", ru = "4–4,9", en = "4–4.9" }
+color = "#ff6b35"
+size = 15
+
+[[categories]]
+id = "m5"
+names = { kk = "5–5,9", ru = "5–5,9", en = "5–5.9" }
+color = "#e03131"
+size = 20
+
+[[categories]]
+id = "m6"
+names = { kk = "6–6,9", ru = "6–6,9", en = "6–6.9" }
+color = "#a61e4d"
+size = 27
+
+[[categories]]
+id = "m7"
+names = { kk = "7 және жоғары", ru = "7 и более", en = "7 and above" }
+color = "#5f0f40"
+size = 36

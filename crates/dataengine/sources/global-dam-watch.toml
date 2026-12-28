@@ -1,0 +1,95 @@
+# Checked 2026-12-24: docs/SOURCES.md
+# 70 MB: runs when the administrator wants it.
+id = "global-dam-watch"
+readiness = "ready"
+group = "other"
+theme = "water"
+color = "#1864ab"
+icon = "droplet"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 3
+optional = true
+
+[names]
+kk = "Бөгеттер (Global Dam Watch)"
+ru = "Плотины (Global Dam Watch)"
+en = "Dams (Global Dam Watch)"
+
+[about]
+kk = "Өзен бөгеттері мен су қоймаларының біріктірілген базасы, 1.0 нұсқасы: биіктігі, көлемі, салынған жылы, мақсаты. Бос өріс — мәлімет жоқ."
+ru = "Сводная база речных плотин и водохранилищ, версия 1.0: высота, объём, год постройки, назначение. Пустое поле — сведений нет."
+en = "Harmonized database of river dams and reservoirs, version 1.0: height, volume, year, purpose. An empty field: not known."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Global Dam Watch database v1.0, Lehner et al. (2024), https://doi.org/10.6084/m9.figshare.25988293"
+url = "https://www.globaldamwatch.org/database"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "shapefile"
+urls = ["https://ndownloader.figshare.com/files/47913754"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+records = "GDW_barriers_v1_0"
+id = "GDW_ID"
+name = { en = "DAM_NAME" }
+missing = ["-99", "None"]
+
+[[mapping.props]]
+id = "reservoir"
+path = "RES_NAME"
+names = { kk = "Су қоймасы", ru = "Водохранилище", en = "Reservoir" }
+
+[[mapping.props]]
+id = "river"
+path = "RIVER"
+names = { kk = "Өзен", ru = "Река", en = "River" }
+
+[[mapping.props]]
+id = "year"
+path = "YEAR_DAM"
+names = { kk = "Салынған жылы", ru = "Год постройки", en = "Year" }
+
+[[mapping.props]]
+id = "height"
+path = "DAM_HGT_M"
+unit = "m"
+names = { kk = "Биіктігі", ru = "Высота", en = "Height" }
+
+[[mapping.props]]
+id = "volume"
+path = "CAP_MCM"
+unit = "mln m³"
+names = { kk = "Көлемі", ru = "Объём", en = "Volume" }
+
+[[mapping.props]]
+id = "area"
+path = "AREA_SKM"
+unit = "km²"
+names = { kk = "Айдын ауданы", ru = "Площадь зеркала", en = "Area of water" }
+
+[[mapping.props]]
+id = "power"
+path = "POWER_MW"
+unit = "MW"
+names = { kk = "Қуаты", ru = "Мощность", en = "Power" }
+
+[[mapping.props]]
+id = "use"
+path = "MAIN_USE"
+names = { kk = "Мақсаты", ru = "Назначение", en = "Purpose" }
+
+[[mapping.props]]
+id = "country"
+path = "COUNTRY"
+names = { kk = "Ел", ru = "Страна", en = "Country" }

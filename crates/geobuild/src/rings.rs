@@ -153,6 +153,42 @@ pub fn join(ways: &[Vec<Coord>]) -> (Vec<Vec<Coord>>, usize) {
     (loops, left)
 }
 
+/// The 180th meridian…
+pub const EDGE: i32 = 1_800_000_000;
+/// …and how far from it a point on it may be.
+pub const NEAR_EDGE: i32 = 5;
+
+/// What closes borders at the 180th meridian. An area that goes over it is cut
+/// there in the source, and the cut itself may be missing: nobody has it inside
+/// of an outline. Dangling ends on one side of it belong together in pairs.
+pub fn seams(ways: &[Vec<Coord>]) -> Vec<Vec<Coord>> {
+    let mut ends: Vec<Coord> = ways
+        .iter()
+        .filter(|w| w.first() != w.last())
+        .flat_map(|w| [w.first(), w.last()])
+        .flatten()
+        .copied()
+        .filter(|c| c.lon.abs() >= EDGE - NEAR_EDGE)
+        .collect();
+    ends.sort_unstable_by_key(|c| (c.lon > 0, c.lat, c.lon));
+    let mut open: Vec<Coord> = Vec::new();
+    for c in ends {
+        // Two ways that meet need nothing.
+        if open.last() == Some(&c) {
+            open.pop();
+        } else {
+            open.push(c);
+        }
+    }
+    let mut out = Vec::new();
+    for side in open.chunk_by(|a, b| (a.lon > 0) == (b.lon > 0)) {
+        if side.len() % 2 == 0 {
+            out.extend(side.as_chunks::<2>().0.iter().map(|p| p.to_vec()));
+        }
+    }
+    out
+}
+
 /// Is ring `a` inside ring `b`? Rings may touch but not cross.
 fn ring_inside(a: &[Coord], b: &[Coord]) -> bool {
     for &p in a {
@@ -324,6 +360,31 @@ mod tests {
         assert_eq!((p.len(), p[0].holes.len()), (1, 1));
         assert_eq!(total(&p), 2 * (100 - 9));
         assert!(area2(&p[0].outer) > 0 && area2(&p[0].holes[0]) < 0);
+    }
+
+    /// Fiji: the west has its cut at the meridian, the east lost it.
+    #[test]
+    fn a_cut_at_the_date_line_closes_what_it_parts() {
+        const E: i32 = EDGE;
+        let west = ring(&[(E, 10), (E - 50, 10), (E - 50, 90), (E, 90)]);
+        let cut = ring(&[(E, 90), (E, 10)]);
+        let east = [
+            ring(&[(-E, 10), (50 - E, 10), (50 - E, 40), (-E, 40)]),
+            ring(&[(-E, 60), (50 - E, 60)]),
+            ring(&[(50 - E, 60), (50 - E, 90), (-E, 90)]),
+        ];
+        let ways = [vec![west.clone(), cut], east.to_vec()].concat();
+        assert_eq!(join(&ways).1, 3);
+        let more = seams(&ways);
+        assert_eq!(
+            more,
+            [ring(&[(-E, 10), (-E, 40)]), ring(&[(-E, 60), (-E, 90)])]
+        );
+        let (loops, left) = join(&[ways, more].concat());
+        assert_eq!((loops.len(), left), (3, 0));
+        // One end alone: what it belongs to is not here.
+        assert!(seams(&east[1..2]).is_empty());
+        assert!(seams(&[ring(&[(0, 0), (5, 5)])]).is_empty());
     }
 
     #[test]

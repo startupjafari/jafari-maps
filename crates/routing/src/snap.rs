@@ -1,12 +1,15 @@
 //! Finding the road next to a point.
 
-use crate::format::{Damaged, TREE, View, tree_levels};
+use crate::cancel::Cancel;
+use crate::format::{TREE, View, tree_levels};
+use crate::query::Halt;
 use geocore::{Coord, geodesy};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 /// A point moved to the nearest place of a road segment.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Snap {
     pub segment: u32,
     /// Share of the segment length before the point, along its geometry.
@@ -65,8 +68,9 @@ pub fn nearest(
     v: &View,
     p: Coord,
     limit: f64,
+    cancel: &Cancel,
     allowed: impl Fn(u32) -> bool,
-) -> Result<Option<Snap>, Damaged> {
+) -> Result<Option<Snap>, Halt> {
     let plane = Plane::new(p);
     let levels = tree_levels(v.segs.len());
     let mut starts = Vec::with_capacity(levels.len());
@@ -78,10 +82,15 @@ pub fn nearest(
     let mut best: Option<Snap> = None;
     let mut line = Vec::new();
     let mut queue = BinaryHeap::new();
+    let mut steps = 0u32;
     queue.push((Reverse(Metres(0.0)), levels.len() - 1, 0usize));
     while let Some((Reverse(Metres(d)), level, i)) = queue.pop() {
         if d > best.as_ref().map_or(limit, |b| b.distance) {
             break;
+        }
+        steps += 1;
+        if steps.is_multiple_of(32) && cancel.is_cancelled() {
+            return Err(Halt::Stopped);
         }
         if level == 0 {
             for s in i * TREE..((i + 1) * TREE).min(v.segs.len()) {
@@ -97,8 +106,10 @@ pub fn nearest(
             }
         } else {
             for c in i * TREE..((i + 1) * TREE).min(levels[level - 1]) {
-                let b = v.tree.get(starts[level - 1] + c).ok_or(Damaged)?;
-                let d = plane.to_box(b);
+                let Some(b) = v.tree_box(starts[level - 1] + c) else {
+                    continue;
+                };
+                let d = plane.to_box(&b);
                 if d <= best.as_ref().map_or(limit, |b| b.distance) {
                     queue.push((Reverse(Metres(d)), level - 1, c));
                 }
@@ -106,6 +117,12 @@ pub fn nearest(
         }
     }
     Ok(best)
+}
+
+/// The place of a line that is nearest to a point.
+pub fn on_line(segment: u32, line: &[Coord], p: Coord) -> Snap {
+    let (vertex, t, distance) = project(&Plane::new(p), line);
+    place(segment, line, vertex, t, distance)
 }
 
 /// Nearest place on a line: edge, position on the edge, distance.

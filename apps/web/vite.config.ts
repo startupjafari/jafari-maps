@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import react from '@vitejs/plugin-react';
@@ -28,8 +29,27 @@ const precompress = (): Plugin => {
   };
 };
 
+/** What `public/sw.js` keeps of the program for who has downloaded an area: every file with its size, and a name for the whole. */
+const offlineList = (): Plugin => {
+  let dir = '';
+  return {
+    name: 'offline-list',
+    apply: 'build',
+    configResolved: (c) => void (dir = resolve(c.root, c.build.outDir)),
+    writeBundle() {
+      const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .map((f) => f.replaceAll('\\', '/'))
+        .filter((f) => /\.(js|css|svg|wasm|webmanifest|woff2?|png|webp|avif)$/.test(f) && f !== 'sw.js')
+        .sort()
+        .map((f) => ({ url: `/${f}`, size: statSync(join(dir, f)).size }));
+      const id = createHash('sha256').update(JSON.stringify(files)).update(readFileSync(join(dir, 'index.html'))).digest('hex').slice(0, 16);
+      writeFileSync(join(dir, 'offline.json'), JSON.stringify({ id, files }));
+    },
+  };
+};
+
 export default defineConfig({
-  plugins: [react(), precompress()],
+  plugins: [react(), offlineList(), precompress()],
   // The engine loads its .wasm by a URL relative to its own module.
   optimizeDeps: { exclude: ['@jafari/maps'] },
   server: { port, strictPort: true, proxy },

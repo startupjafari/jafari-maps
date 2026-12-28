@@ -1,0 +1,46 @@
+[package]
+name = "dataengine"
+description = "External data sources: reading, checking, versioned storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+geocore.workspace = true
+geosource.workspace = true
+hexgrid.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+# Exact numbers: the digest of a layer is over its text, also after reading it back.
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
+toml.workspace = true
+quick-xml.workspace = true
+csv.workspace = true
+# Files of others are mostly packed with Snappy (BSD-3-Clause).
+parquet = { workspace = true, features = ["snap"] }
+bytes.workspace = true
+flate2.workspace = true
+blake3.workspace = true
+base64.workspace = true
+ureq.workspace = true
+# WebSocket over the connections of ureq (MIT/Apache-2.0).
+tungstenite.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+# Reading GeoPackage out of memory, with limits.
+rusqlite = { workspace = true, features = ["serialize", "limits", "hooks"] }
+jiff.workspace = true
+# Orbits of satellites (MIT), as in the map.
+sgp4 = { version = "2.4", default-features = false, features = ["std"] }
+zeroize.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

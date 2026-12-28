@@ -1,14 +1,43 @@
 //! Tests over real HTTP against a real server on an ephemeral loopback port.
 
 mod access;
+mod analytics;
+mod answer;
+mod around;
+mod assistant;
+mod briefs;
+mod catalog;
+mod channels;
 mod client;
 mod content;
+mod contract;
+mod data_center;
+mod desk;
+mod directory;
+mod duty;
+mod embed;
+mod events;
+mod factor;
+mod fields;
+mod hub;
+mod layers;
+mod live;
 mod maintenance;
 mod mapdata;
+mod open_data;
 mod openapi;
 /// The hand-made road networks of the routing tests.
 #[path = "../../../routing/tests/common/mod.rs"]
 mod osm;
+mod planets;
+mod sources;
+mod statistics;
+mod storms;
+mod terrain;
+mod tracks;
+mod updates;
+mod voice;
+mod world;
 
 pub use client::{Client, Reply};
 
@@ -28,6 +57,8 @@ pub struct TestServer {
 pub fn config(dir: &Path) -> Config {
     let mut c = Config::new(dir.join("data"), dir.join("state"));
     c.listen = ([127, 0, 0, 1], 0).into();
+    // No test may ask somebody else's server by accident.
+    c.sources = false;
     c.limits.shutdown_timeout = Duration::from_secs(5);
     c
 }

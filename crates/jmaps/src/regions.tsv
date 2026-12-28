@@ -1,0 +1,4110 @@
+# Made by tools/regions/units.py from OpenStreetMap (ODbL): regions of the
+# countries, their relations and their codes in the tables of the OECD and in
+# DOSE. A line without a relation is a country.
+#
+# country	code	osm	kk	ru	en	oecd	dose
+AD	AND		Андорра	Андорра	Andorra		
+AD	AD-02	2804754		Канильо	Canillo		
+AD	AD-03	2804755		Энкамп	Encamp		
+AD	AD-04	2804757		Ла-Массана	La Massana		
+AD	AD-05	2804758		Ордино	Ordino		
+AD	AD-06	2804759		Сант-Жулия-де-Лория	Sant Julia de Loria		
+AD	AD-07	2804753		Андорра-ла-Велья	Andorra la Vella		
+AD	AD-08	2804756		Эскальдес-Энгордань	Escaldes-Engordany		
+AE	ARE		Біріккен Араб Әмірліктері	ОАЭ	United Arab Emirates		
+AE	AE-AJ	3766482	Аджман (әмірлік)	Аджман	Ajman Emirate		ARE.2_1
+AE	AE-AZ	3766481	Абу-Даби	Абу-Даби	Abu Dhabi Emirate		ARE.1_1
+AE	AE-DU	3766483	Дубай	Дубай	Dubai Emirate		ARE.3_1
+AE	AE-FU	3766484		Фуджейра	Fujairah Emirate		ARE.4_1
+AE	AE-RK	3766485		Рас-эль-Хайма	Ras al-Khaimah Emirate		ARE.5_1
+AE	AE-SH	3766486		Шарджа	Sharjah Emirate		ARE.6_1
+AE	AE-UQ	3766487		Умм-эль-Кайвайн	Umm al-Quwain Emirate		ARE.7_1
+AF	AFG		Ауғанстан	Афганистан	Afghanistan		
+AF	AF-BAL	1674795		Балх	Balkh Province		
+AF	AF-BAM	1674849		Бамиан	Bamyan Province		
+AF	AF-BDG	1674811		Бадгис	Badghis Province		
+AF	AF-BDS	1674535		Бадахшан	Badakhshan Province		
+AF	AF-BGL	1674785		Баглан	Baghlan Province		
+AF	AF-DAY	1674833		Дайкунди	Daykundi Province		
+AF	AF-FRA	1674802		Фарах	Farah Province		
+AF	AF-FYB	1674814		Фарьяб	Faryab Province		
+AF	AF-GHA	1675048		Газни	Ghazni Province		
+AF	AF-GHO	1674816		Гор	Ghor Province		
+AF	AF-HEL	1674573		Гильменд	Helmand Province		
+AF	AF-HER	1674803		Герат	Herat Province		
+AF	AF-JOW	1674800		Джаузджан	Jowzjan Province		
+AF	AF-KAB	1674876		Кабул	Kabul Province		
+AF	AF-KAN	1674567		Кандагар	Kandahar Province		
+AF	AF-KAP	1674767		Каписа	Kapisa Province		
+AF	AF-KDZ	1674564		Кундуз	Kunduz Province		
+AF	AF-KHO	1674878		Хост	Khost Province		
+AF	AF-KNR	1674607		Кунар	Kunar Province		
+AF	AF-LAG	1674766		Лагман	Laghman Province		
+AF	AF-LOG	1674874		Логар	Logar Province		
+AF	AF-NAN	1674770			Nangarhar Province		
+AF	AF-NIM	1674664		Нимроз	Nimruz Province		
+AF	AF-NUR	1674544		Нуристан	Nuristan Province		
+AF	AF-PAN	1675032		Панджшер	Panjshir Province		
+AF	AF-PAR	1674782		Парван	Parwan Province		
+AF	AF-PIA	1674882		Пактия	Paktia Province		
+AF	AF-PKA	1675047		Пактика	Paktika Province		
+AF	AF-SAM	1674791		Саманган	Samangan Province		
+AF	AF-SAR	1674994		Сари-Пуль	Sar-e Pol Province		
+AF	AF-TAK	1674541			Takhar Province		
+AF	AF-URU	1674993		Урузган	Uruzgan Province		
+AF	AF-WAR	1759757		Вардак	Maidan Wardak Province		
+AF	AF-ZAB	1674841		Забуль	Zabul Province		
+AG	ATG		Антигуа және Барбуда	Антигуа и Барбуда	Antigua & Barbuda		
+AG	AG-03	9604933			Saint George		
+AG	AG-04	9604932			Saint John		
+AG	AG-05	9604457			Saint Mary		
+AG	AG-06	9604629			Saint Paul		
+AG	AG-07	9604794			Saint Peter		
+AG	AG-08	9604456			Saint Philip		
+AG	AG-10	9604459		Барбуда	Barbuda		
+AG	AG-11	9604136	Редонда	Редонда	Redonda		
+AL	ALB		Албания	Албания	Albania		
+AL	AL-01	1252289		Берат (область)	Berat County		ALB.1_1
+AL	AL-02	1249872		Дуррес (область)	Durrës County		ALB.3_1
+AL	AL-03	1250609		Эльбасан (область)	Elbasan County		ALB.4_1
+AL	AL-04	1251469		Фиери (область)	Fier County		ALB.5_1
+AL	AL-05	1253915		Гирокастра (область)	Gjirokastër County		ALB.6_1
+AL	AL-06	1252589		Корча (область)	Korçë County		ALB.7_1
+AL	AL-07	1759889		Кукес (область)	Kukës County		ALB.8_1
+AL	AL-08	1248935		Лежа (область)	Lezhë County		ALB.9_1
+AL	AL-09	1249567		Дибра (область)	Dibër County		ALB.2_1
+AL	AL-10	1248293		Шкодер (область)	Shkodër County		ALB.10_1
+AL	AL-11	1250098		Тирана (область)	Tirana County		ALB.11_1
+AL	AL-12	1255521		Влёра (область)	Vlorë County		ALB.12_1
+AM	ARM		Армения	Армения	Armenia		
+AM	AM-AG	3917110		Арагацотнская область	Aragatsotn Province		
+AM	AM-AR	364083		Араратская область	Ararat Province		
+AM	AM-AV	364086		Армавирская область	Armavir Province		
+AM	AM-ER	364087	Ереван	Ереван	Yerevan		
+AM	AM-GR	364080		Гехаркуникская область	Gegharkunik Province		
+AM	AM-KT	364084		Котайкская область	Kotayk Province		
+AM	AM-LO	364078		Лорийская область	Lori Province		
+AM	AM-SH	364077		Ширакская область	Shirak Province		
+AM	AM-SU	364082		Сюникская область	Syunik Province		
+AM	AM-TV	364079		Тавушская область	Tavush Province		
+AM	AM-VD	364081		Вайоцдзорская область	Vayots Dzor Province		
+AO	AGO		Ангола	Ангола	Angola		
+AO	AO-BGO	1802539		Бенго	Bengo Province		
+AO	AO-BGU	1802540		Бенгела	Benguela Province		
+AO	AO-BIE	1802541		Бие	Bié Province		
+AO	AO-CAB	422607		Кабинда	Cabinda Province		
+AO	AO-CDO	21846339			Cuando		
+AO	AO-CGO	21846340			Cubango		
+AO	AO-CNN	422606		Кунене	Cunene Province		
+AO	AO-CNO	1802542		Северная Кванза	Cuanza Norte Province		
+AO	AO-CUS	1802543		Южная Кванза	Cuanza Sul Province		
+AO	AO-HUA	1802544		Уамбо	Huambo Province		
+AO	AO-HUI	1802545		Уила	Huíla Province		
+AO	AO-LNO	1802547		Северная Лунда	Lunda Norte Province		
+AO	AO-LSU	1802548		Южная Лунда	Lunda Sul Province		
+AO	AO-LUA	1802546		Луанда	Luanda Province		
+AO	AO-MAL	422660		Маланже	Malanje Province		
+AO	AO-MLE	21846491			Moxico Leste		
+AO	AO-MOX	1802549		Мошико	Moxico Province		
+AO	AO-NAM	1802550		Намибе	Namibe Province		
+AO	AO-UIG	422659		Уиже	Uíge Province		
+AO	AO-ZAI	422608		Заире	Zaire Province		
+AO	AO-r21201637	21201637			Icolo e Bengo Province		
+AR	ARG		Аргентина	Аргентина	Argentina		
+AR	AR-A	2405230		Сальта	Salta	AR17	ARG.17_1
+AR	AR-B	1632167		Буэнос-Айрес	Buenos Aires	AR02	ARG.1_1
+AR	AR-C	3082668		Буэнос-Айрес	Autonomous City of Buenos Aires	AR01	ARG.5_1
+AR	AR-D	153538		Сан-Луис	San Luis	AR19	ARG.19_1
+AR	AR-E	153551		Междуречье	Entre Ríos Province	AR08	ARG.8_1
+AR	AR-F	153536		Ла-Риоха	La Rioja	AR12	ARG.12_1
+AR	AR-G	153544		Сантьяго-дель-Эстеро	Santiago del Estero	AR22	ARG.22_1
+AR	AR-H	153554		Чако	Chaco	AR04	ARG.3_1
+AR	AR-J	153539		Сан-Хуан	San Juan	AR18	ARG.18_1
+AR	AR-K	153545		Катамарка	Catamarca	AR03	ARG.2_1
+AR	AR-L	153541		Ла-Пампа	La Pampa	AR11	ARG.11_1
+AR	AR-M	153540		Мендоса	Mendoza	AR13	ARG.13_1
+AR	AR-N	153553		Мисьонес	Misiones	AR14	ARG.14_1
+AR	AR-P	2849847		Формоса	Formosa	AR09	ARG.9_1
+AR	AR-Q	1606727		Неукен	Neuquén	AR15	ARG.15_1
+AR	AR-R	153547		Рио-Негро	Río Negro	AR16	ARG.16_1
+AR	AR-S	153543		Санта-Фе	Santa Fe	AR21	ARG.21_1
+AR	AR-T	153558		Тукуман	Tucumán	AR24	ARG.24_1
+AR	AR-U	153548		Чубут	Chubut	AR05	ARG.4_1
+AR	AR-V	153550		Огненная Земля, Антарктида и острова Южной Атлантики	Tierra del Fuego	AR23	ARG.23_1
+AR	AR-W	153552		Корриентес	Corrientes	AR07	ARG.7_1
+AR	AR-X	3592494		Кордова	Córdoba	AR06	ARG.6_1
+AR	AR-Y	153556		Жужуй	Jujuy	AR10	ARG.10_1
+AR	AR-Z	153549		Санта-Крус	Santa Cruz	AR20	ARG.20_1
+AT	AUT		Аустрия	Австрия	Austria		
+AT	AT-1	76909		Бургенланд	Burgenland	AT11	AUT.1_1
+AT	AT-2	52345		Каринтия	Carinthia	AT21	AUT.2_1
+AT	AT-3	77189		Нижняя Австрия	Lower Austria	AT12	AUT.3_1
+AT	AT-4	102303		Верхняя Австрия	Upper Austria	AT31	AUT.4_1
+AT	AT-5	86539		Зальцбург	Salzburg	AT32	AUT.5_1
+AT	AT-6	35183		Штирия	Styria	AT22	AUT.6_1
+AT	AT-7	52343		Тироль	Tyrol	AT33	AUT.7_1
+AT	AT-8	74942		Форарльберг	Vorarlberg	AT34	AUT.8_1
+AT	AT-9	109166		Вена	Vienna	AT13	AUT.9_1
+AU	AUS		Аустралия	Австралия	Australia		
+AU	AU-ACT	2354197		Территория столицы Австралии	Australian Capital Territory	AU8	AUS.2_1
+AU	AU-NSW	2316593		Новый Южный Уэльс	New South Wales	AU1	AUS.5_1
+AU	AU-NT	2316594		Северная территория	Northern Territory	AU7	AUS.6_1
+AU	AU-QLD	2316595		Квинсленд	Queensland	AU3	AUS.7_1
+AU	AU-SA	2316596		Южная Австралия	South Australia	AU4	AUS.8_1
+AU	AU-TAS	2369652		Тасмания	Tasmania	AU6	AUS.9_1
+AU	AU-VIC	2316741		Виктория	Victoria	AU2	AUS.10_1
+AU	AU-WA	2316598		Западная Австралия	Western Australia	AU5	AUS.11_1
+AZ	AZE		Әзірбайжан	Азербайджан	Azerbaijan		
+AZ	AZ-ABS	3764533		Апшеронский район	Absheron District		
+AZ	AZ-AGA	3764539		Акстафинский район	Aghstafa District		
+AZ	AZ-AGC	3764536		Агджабединский район	Aghjabadi District		
+AZ	AZ-AGD	17092684		Агдеринский район	Agdere District		
+AZ	AZ-AGM	3795445		Агдамский район	Aghdam District		
+AZ	AZ-AGS	3764538		Агдашский район	Agdash District		
+AZ	AZ-AGU	3764540		Ахсуинский район	Agsu District		
+AZ	AZ-AST	3764535		Астаринский район	Astara District		
+AZ	AZ-BA	2415335		Баку	Baku		
+AZ	AZ-BAB	3789855		Бабекский район	Babek District		
+AZ	AZ-BAL	3764542		Белaкeнский район	Balakan District		
+AZ	AZ-BAR	3764546		Бардинский район	Barda District		
+AZ	AZ-BEY	3764543		Бейлаганский район	Beylagan District		
+AZ	AZ-BIL	3764545		Билясуварский район	Bilasuvar District		
+AZ	AZ-CAB	7861847		Джебраильский район	Jabrayil District		
+AZ	AZ-CAL	3764547		Джалилабадский район	Jalilabad District		
+AZ	AZ-CUL	3789856		Джульфинский район	Julfa District		
+AZ	AZ-DAS	3795448		Дашкесанский район	Dashkasan District		
+AZ	AZ-FUZ	3795450		Физулинский район	Fizuli District		
+AZ	AZ-GA	3764556		Гянджинская Администрация	Ganja City		
+AZ	AZ-GAD	3764555		Кедабекский район	Gedebey District		
+AZ	AZ-GOR	3795446		Геранбойский район	Goranboy District		
+AZ	AZ-GOY	3764553		Геокчайский район	Goychay District		
+AZ	AZ-GYG	3795447		Гёйгёльский район	Goygol District		
+AZ	AZ-HAC	3764557		Хаджигабульский район	Hajigabul District		
+AZ	AZ-IMI	3764590		Имишлинский район	Imishli District		
+AZ	AZ-ISM	3764591		Исмаиллинский район	Ismailli District		
+AZ	AZ-KAL	11821490		Кельбаджарский район	Kalbajar District		
+AZ	AZ-KAN	3789860		Кенгерлинский район	Kangarli District		
+AZ	AZ-KUR	3764559		Кюрдамирский район	Kurdamir District		
+AZ	AZ-LA	3812604		Ленкаранская Администрация	Lankaran		
+AZ	AZ-LAC	11871224		Лачинский район	Lachin District		
+AZ	AZ-LAN	3772758		Ленкаранский район	Lankaran District		
+AZ	AZ-LER	3764560		Лерикский район	Lerik District		
+AZ	AZ-MAS	3764562		Масаллинский район	Masally District		
+AZ	AZ-MI	3812581		Мингечаурская Администрация	Mingachevir		
+AZ	AZ-NA	3812595		Нафталанская Администрация	Naftalan		
+AZ	AZ-NEF	3772759		Нефтчалинский район	Neftchala District		
+AZ	AZ-NV	2379566	Нахшыван	Нахичевань	Nakhchivan		
+AZ	AZ-OGU	3764564		Огузский район	Oghuz District		
+AZ	AZ-ORD	3789858		Ордубадский район	Ordubad District		
+AZ	AZ-QAB	3764572		Габалинский район	Qabala District		
+AZ	AZ-QAX	3764566		Гахский район	Qakh District		
+AZ	AZ-QAZ	3963560		Газахский район	Qazakh District		
+AZ	AZ-QBA	3764570		Губинский район	Quba District		
+AZ	AZ-QBI	11871223		Губадлинский район	Qubadli District		
+AZ	AZ-QOB	3764568		Гобустанский район	Gobustan District		
+AZ	AZ-QUS	3764571		Гусарский район	Qusar District		
+AZ	AZ-SA	3912204		Шекинская Администрация	Shaki		
+AZ	AZ-SAB	3764574		Сабирабадский район	Sabirabad District		
+AZ	AZ-SAD	3789859		Садаракский район	Sadarak District		
+AZ	AZ-SAH	2379535		Шахбузский район	Shahbuz Rayon		
+AZ	AZ-SAK	3912205		Шекинский район	Sheki District		
+AZ	AZ-SAL	3764575		Сальянский район	Salyan District		
+AZ	AZ-SAR	3789857		Шарурский район	Sharur District		
+AZ	AZ-SAT	3764573		Саатлинский район	Saatly District		
+AZ	AZ-SBN	3764592		Шабранский район	Shabran District		
+AZ	AZ-SIY	3764578		Сиазаньский район	Siazan District		
+AZ	AZ-SKR	3764597		Шамкирский район	Shamkir District		
+AZ	AZ-SM	3764579		Сумгаит	Sumqayit		
+AZ	AZ-SMI	3764593		Шемахинский район	Shamakhi District		
+AZ	AZ-SMX	3764577		Самухский район	Samukh District		
+AZ	AZ-SR	3764594		Ширванская Администрация	Shirvan District		
+AZ	AZ-SUS	11905590		Шушинский район	Shusha District		
+AZ	AZ-TAR	11822485		Тертерский район	Tartar District		
+AZ	AZ-TOV	3764580		Товузский район	Tovuz District		
+AZ	AZ-UCA	3764582		Уджарский район	Ujar District		
+AZ	AZ-XA	12894949		Ханкенди	Khankendi		
+AZ	AZ-XAC	3764583		Хачмазский район	Khachmaz District		
+AZ	AZ-XCI	11905734		Ходжалинский район	Khojaly District		
+AZ	AZ-XIZ	3764585		Хызинский район	Khizi District		
+AZ	AZ-XVD	11822487		Ходжавендский район	Khojavend District		
+AZ	AZ-YAR	3764586		Ярдымлинский район	Yardymli District		
+AZ	AZ-YE	3912202		Евлахская Администрация	Yevlakh		
+AZ	AZ-YEV	3764587		Евлахский район	Yevlakh District		
+AZ	AZ-ZAN	11871222		Зангиланский район	Zangilan District		
+AZ	AZ-ZAQ	3764588		Закатальский район	Zaqatala District		
+AZ	AZ-ZAR	3764589		Зардабский район	Zardab District		
+BA	BIH		Босния және Герцеговина	Босния и Герцеговина	Bosnia & Herzegovina		
+BA	BA-BIH	2528144	Босния және Герцеговина федерациясы	Федерация Боснии и Герцеговины	Federation of Bosnia and Herzegovina		BIH.2_1
+BA	BA-BRC	2528143		Округ Брчко	Brčko District		BIH.1_1
+BA	BA-SRP	2528145		Республика Сербская	Republika Srpska		BIH.3_1
+BB	BRB		Барбадос	Барбадос	Barbados		
+BB	BB-01	3961378			Christ Church		
+BB	BB-02	3961379			Saint Andrew		
+BB	BB-03	3961988			Saint George		
+BB	BB-04	3961380			Saint James		
+BB	BB-05	3961381			Saint John		
+BB	BB-06	3961382			Saint Joseph		
+BB	BB-07	3961383			Saint Lucy		
+BB	BB-08	3961384			Saint Michael		
+BB	BB-09	3961385			Saint Peter		
+BB	BB-10	3961386			Saint Philip		
+BB	BB-11	3961387			Saint Thomas		
+BD	BGD		Бангладеш	Бангладеш	Bangladesh		
+BD	BD-A	3921298		Барисал	Barishal Division		
+BD	BD-B	3824588	Читтагонг	Читтагонг	Chattogram Division		
+BD	BD-C	3921322			Dhaka Division		
+BD	BD-D	3825003		Кхулна	Khulna Division		
+BD	BD-E	3859335		Раджшахи	Rajshahi Division		
+BD	BD-F	3921211		Рангпур	Rangpur Division		
+BD	BD-G	3921222			Sylhet Division		
+BD	BD-H	7318343			Mymensingh Division		
+BE	BEL		Бельгия	Бельгия	Belgium		
+BE	BE-BRU	54094		Брюссельский столичный регион	Brussels-Capital	BE1	
+BE	BE-VLG	53134		Фландрия	Flanders	BE2	
+BE	BE-WAL	90348		Валлония	Wallonia	BE3	
+BF	BFA		Буркина-Фасо	Буркина-Фасо	Burkina Faso		
+BF	BF-01	2674448		Букле-ду-Мухун	Boucle du Mouhoun		
+BF	BF-02	2745987		Каскады	Waterfalls		
+BF	BF-03	2746031		Центральная область	Centre		
+BF	BF-04	2746016		Восточно-Центральная область	Central-East		
+BF	BF-05	2746040		Северо-Центральная область	Central-North		
+BF	BF-06	2813987		Западно-Центральная область	Central-West		
+BF	BF-07	2746024		Юго-Центральная область	Central-South		
+BF	BF-08	1143562		Восточная область	East		
+BF	BF-09	2674447		Верхние Бассейны	Upper-Basins		
+BF	BF-10	1159881		Северная область	North		
+BF	BF-11	2746035		Центральное Плато	Central-Plateau		
+BF	BF-12	1159873		Сахель	Sahel		
+BF	BF-13	2745992		Юго-Западная область	Southwest		
+BG	BGR		Болгария	Болгария	Bulgaria		
+BG	BG-01	1739521		Благоевградская область	Blagoevgrad		BGR.1_1
+BG	BG-02	1739523		Бургасская область	Burgas		BGR.2_1
+BG	BG-03	1437135		Варненская область	Varna		BGR.24_1
+BG	BG-04	1739524		Великотырновская область	Veliko Tarnovo		BGR.25_1
+BG	BG-05	1739525		Видинская область	Vidin		BGR.26_1
+BG	BG-06	1739526		Врачанская область	Vratsa		BGR.27_1
+BG	BG-07	1739527		Габровская область	Gabrovo		BGR.4_1
+BG	BG-08	1739528		Добричская область	Dobrich		BGR.3_1
+BG	BG-09	1739529		Кырджалийская область	Kardzhali		BGR.7_1
+BG	BG-10	1739530		Кюстендилская область	Kyustendil		BGR.8_1
+BG	BG-11	1739531		Ловечская область	Lovech		BGR.9_1
+BG	BG-12	1739532		Монтанская область	Montana		BGR.10_1
+BG	BG-13	1739533		Пазарджикская область	Pazardzhik		BGR.11_1
+BG	BG-14	1739534		Перникская область	Pernik		BGR.12_1
+BG	BG-15	1739535		Плевенская область	Pleven		BGR.13_1
+BG	BG-16	1739536		Пловдивская область	Plovdiv		BGR.14_1
+BG	BG-17	1739537		Разградская область	Razgrad		BGR.15_1
+BG	BG-18	1739538		Русенская область	Ruse		BGR.16_1
+BG	BG-19	1739539		Силистренская область	Silistra		BGR.18_1
+BG	BG-20	1739540		Сливенская область	Sliven		BGR.19_1
+BG	BG-21	1739541		Смолянская область	Smolyan		BGR.20_1
+BG	BG-22	1739543		София	Sofia-City		BGR.5_1
+BG	BG-23	1739542		Софийская область	Sofia		BGR.21_1
+BG	BG-24	1300657		Старозагорская область	Stara Zagora		BGR.22_1
+BG	BG-25	1739544		Тырговиштская область	Targovishte		BGR.23_1
+BG	BG-26	1739545		Хасковская область	Haskovo		BGR.6_1
+BG	BG-27	1739546		Шуменская область	Shumen		BGR.17_1
+BG	BG-28	1739547		Ямболская область	Yambol		BGR.28_1
+BH	BHR		Бахрейн	Бахрейн	Bahrain		
+BH	BH-13	3028094		Столичная мухафаза	Capital Governorate		
+BH	BH-14	2522430		Южная мухафаза	Southern Governorate		
+BH	BH-15	3028095		Мухафаза Мухаррак	Muharraq Governorate		
+BH	BH-17	2522303		Северная мухафаза	Northern Governorate		
+BI	BDI		Бурунди	Бурунди	Burundi		
+BI	BI-BB	1700314		Бубанза	Bubanza		
+BI	BI-BL	1695013		Бужумбура-Рураль	Bujumbura Rural Province		
+BI	BI-BM	1694988			Bujumbura Mairie		
+BI	BI-BR	1695014		Бурури	Bururi		
+BI	BI-CA	1695104		Чанкузо	Cankuzo		
+BI	BI-CI	1700315		Чибитоке	Cibitoke		
+BI	BI-GI	1700324		Гитега	Gitega		
+BI	BI-KI	1700329		Кирундо	Kirundo		
+BI	BI-KR	1700328		Карузи	Karuzi		
+BI	BI-KY	1700316		Каянза	Kayanza		
+BI	BI-MA	1695019		Макамба	Makamba		
+BI	BI-MU	1700317		Мурамвья	Muramvya		
+BI	BI-MW	1700318		Мваро	Mwaro		
+BI	BI-MY	1700330		Муйинга	Muyinga		
+BI	BI-NG	1700331		Нгози	Ngozi		
+BI	BI-RM	7318716			Rumonge		
+BI	BI-RT	1695020		Рутана	Rutana		
+BI	BI-RY	1695105		Руйиги	Ruyigi		
+BJ	BEN		Бенин	Бенин	Benin		
+BJ	BJ-AK	2845850		Атакора	Atakora Department		
+BJ	BJ-AL	2803879		Алибори	Alibori Department		
+BJ	BJ-AQ	2848205		Атлантический	Atlantique Department		
+BJ	BJ-BO	2803880		Боргу	Borgou Department		
+BJ	BJ-CO	2845888		Коллинз	Collines Department		
+BJ	BJ-DO	2845865		Донга	Donga Department		
+BJ	BJ-KO	2846891		Куффо	Kouffo Department		
+BJ	BJ-LI	2848206		Литораль	Littoral Department		
+BJ	BJ-MO	2848207		Моно	Mono Department		
+BJ	BJ-OU	2848208		Уэме	Ouémé Department		
+BJ	BJ-PL	2846872		Плато	Plateau Department		
+BJ	BJ-ZO	2846873		Зу	Zou Department		
+BN	BRN		Бруней	Бруней	Brunei		
+BN	BN-BE	3853884		Белайт	Belait District		
+BN	BN-BM	3853885		Бруней-Муара	Brunei-Muara District		
+BN	BN-TE	7843853		Тембуронг	Temburong District		
+BN	BN-TU	3853886		Тутонг	Tutong District		
+BO	BOL		Боливия	Боливия	Bolivia		
+BO	BO-B	405935		Бени	Beni		BOL.3_1
+BO	BO-C	393562		Кочабамба	Cochabamba		BOL.2_1
+BO	BO-H	396197		Чукисака	Chuquisaca		BOL.1_1
+BO	BO-L	400473		Ла-Пас	La Paz		BOL.4_1
+BO	BO-N	3358584		Пандо	Pando		BOL.6_1
+BO	BO-O	395910		Оруро	Oruro		BOL.5_1
+BO	BO-P	4509552		Потоси	Potosí		BOL.7_1
+BO	BO-S	3360565		Санта-Крус	Santa Cruz		BOL.8_1
+BO	BO-T	396198		Тариха	Tarija		BOL.9_1
+BR	BRA		Бразилия	Бразилия	Brazil		
+BR	BR-AC	326266		Акри	Acre	BR01	BRA.1_1
+BR	BR-AL	303781		Алагоас	Alagoas	BR08	BRA.2_1
+BR	BR-AM	332476		Амазонас	Amazonas	BR03	BRA.4_1
+BR	BR-AP	331463	Амапа	Амапа	Amapá	BR02	BRA.3_1
+BR	BR-BA	362413		Баия	Bahia	BR09	BRA.5_1
+BR	BR-CE	302635		Сеара	Ceará	BR10	BRA.6_1
+BR	BR-DF	421151		Федеральный округ	Federal District	BR24	BRA.7_1
+BR	BR-ES	54882		Эспириту-Санту	Espírito Santo	BR17	BRA.8_1
+BR	BR-GO	334443		Гояс	Goiás	BR25	BRA.9_1
+BR	BR-MA	332924	Мараньян	Мараньян	Maranhão	BR11	BRA.10_1
+BR	BR-MG	315173		Минас-Жерайс	Minas Gerais	BR18	BRA.13_1
+BR	BR-MS	334051		Мату-Гросу-ду-Сул	Mato Grosso do Sul	BR27	BRA.11_1
+BR	BR-MT	333597		Мату-Гросу	Mato Grosso	BR26	BRA.12_1
+BR	BR-PA	185579		Пара	Pará	BR04	BRA.14_1
+BR	BR-PB	301464		Параиба	Paraíba	BR12	BRA.15_1
+BR	BR-PE	303702		Пернамбуку	Pernambuco	BR13	BRA.17_1
+BR	BR-PI	302819		Пиауи	Piauí	BR14	BRA.18_1
+BR	BR-PR	297640		Парана	Paraná	BR21	BRA.16_1
+BR	BR-RJ	57963	Рио-де-Жанейро	Рио-де-Жанейро	Rio de Janeiro	BR19	BRA.19_1
+BR	BR-RN	301079		Риу-Гранди-ду-Норти	Rio Grande do Norte	BR15	BRA.20_1
+BR	BR-RO	325866		Рондония	Rondônia	BR05	BRA.22_1
+BR	BR-RR	326287		Рорайма	Roraima	BR06	BRA.23_1
+BR	BR-RS	242620	Риу-Гранди-ду-Сул	Риу-Гранди-ду-Сул	Rio Grande do Sul	BR22	BRA.21_1
+BR	BR-SC	296584	Санта Катарина	Санта-Катарина	Santa Catarina	BR23	BRA.24_1
+BR	BR-SE	303940		Сержипи	Sergipe	BR16	BRA.26_1
+BR	BR-SP	298204	Сан-Паулу	Сан-Паулу	São Paulo	BR20	BRA.25_1
+BR	BR-TO	336819		Токантинс	Tocantins	BR07	BRA.27_1
+BS	BHS		Багам аралдары	Багамы	Bahamas		
+BS	BS-AK	3772879			Acklins		
+BS	BS-BI	3776645		Бимини	Bimini		
+BS	BS-BP	3776646			Black Point		
+BS	BS-BY	3776644			Berry Islands		
+BS	BS-CE	3776650			Central Eleuthera		
+BS	BS-CI	3776647		остров Кэт	Cat Island		
+BS	BS-CK	3775751			Crooked Island and Long Cay		
+BS	BS-CO	3776648			Central Abaco		
+BS	BS-CS	3776649			Central Andros		
+BS	BS-EG	3776651			East Grand Bahama		
+BS	BS-EX	3776652			Exuma		
+BS	BS-FP	3776653			City of Freeport		
+BS	BS-GC	3776654			Grand Cay		
+BS	BS-HI	3776655			Harbour Island		
+BS	BS-HT	3776656		Хоуп-Таун	Hope Town		
+BS	BS-IN	3775740			Inagua		
+BS	BS-LI	3776657		Лонг-Айленд	Long Island		
+BS	BS-MC	3776658			Mangrove Cay		
+BS	BS-MG	3775742			Mayaguana		
+BS	BS-MI	3776659			Moore's Island		
+BS	BS-NE	3776663			North Eleuthera		
+BS	BS-NO	3776661			North Abaco		
+BS	BS-NP	3776660			New Providence		
+BS	BS-NS	3776662			North Andros		
+BS	BS-RC	3776665			Rum Cay		
+BS	BS-RI	3776664			Ragged Island		
+BS	BS-SA	3776678			South Andros		
+BS	BS-SE	3776668			South Eleuthera		
+BS	BS-SO	3776667			South Abaco		
+BS	BS-SS	3776666		Сан-Сальвадор	San Salvador		
+BS	BS-SW	3776669			Spanish Wells		
+BS	BS-WG	3776685			West Grand Bahama		
+BT	BTN		Бутан	Бутан	Bhutan		
+BT	BT-11	3899610		Паро	Paro District		
+BT	BT-12	3899603			Chukha		
+BT	BT-13	3899607		Хаа	Haa District		
+BT	BT-14	3899614		Самце	Samtse District		
+BT	BT-15	3899616		Тхимпху	Thimphu District		
+BT	BT-21	3899620			Tsirang District		
+BT	BT-22	3899605			Dagana District		
+BT	BT-23	3899612			Punakha District		
+BT	BT-24	3899621		Вангди-Пходранг	Wangdue Phodrang District		
+BT	BT-31	3899615			Sarpang District		
+BT	BT-32	3899619			Trongsa District		
+BT	BT-33	3899602		Бумтанг	Bumthang District		
+BT	BT-34	3899622			Zhemgang District		
+BT	BT-41	3899617			Trashigang District		
+BT	BT-42	3899609			Mongar District		
+BT	BT-43	3899611			Pemagatshel District		
+BT	BT-44	3899608		Лхунце	Lhuntse District		
+BT	BT-45	3899613		Самдруп-Джонгхар	Samdrup Jongkhar District		
+BT	BT-GA	3899606		Гаса	Gasa District		
+BT	BT-TY	3899618		Трашиянгце	Trashiyangtse District		
+BW	BWA		Ботсвана	Ботсвана	Botswana		
+BW	BW-CE	270335		Центральный округ	Central District		
+BW	BW-CH	7321165			Chobe District		
+BW	BW-FR	17349212			Francistown		
+BW	BW-GA	17349208			Gaborone		
+BW	BW-GH	270336		Ганзи	Ghanzi District		
+BW	BW-JW	19430982			Jwaneng Town		
+BW	BW-KG	270339		Кгалагади	Kgalagadi District		
+BW	BW-KL	270333		Кгатленг	Kgatleng District		
+BW	BW-KW	270337		Квененг	Kweneng District		
+BW	BW-LO	17349209			Lobatse		
+BW	BW-NE	270334		Северо-Восточный округ	North-East District		
+BW	BW-NW	2104170		Северо-Западный округ	North-West District		
+BW	BW-SE	270332		Юго-Восточный округ	South-East District		
+BW	BW-SO	270338		Южный округ	Southern District		
+BW	BW-SP	17349211			Selebi Phikwe		
+BW	BW-ST	17349213			Sowa Town		
+BY	BLR		Беларусь	Беларусь	Belarus		
+BY	BY-BR	59189		Брестская область	Brest Region		BLR.1_1
+BY	BY-HM	59195	Минск	Минск	Minsk		BLR.5_1
+BY	BY-HO	59161		Гомельская область	Homyel Region		BLR.2_1
+BY	BY-HR	59275		Гродненская область	Hrodna Region		BLR.3_1
+BY	BY-MA	59162	Могилев облысы	Могилёвская область	Mahilyow Region		BLR.4_1
+BY	BY-MI	59752		Минская область	Minsk Region		
+BY	BY-VI	59506		Витебская область	Vitsebsk Region		BLR.6_1
+BZ	BLZ		Белиз	Белиз	Belize		
+BZ	BZ-BZ	962354			Belize District		
+BZ	BZ-CY	962357			Cayo		
+BZ	BZ-CZL	962356		Коросаль	Corozal		
+BZ	BZ-OW	962355			Orange Walk		
+BZ	BZ-SC	962353			Stann Creek		
+BZ	BZ-TOL	962358			Toledo		
+CA	CAN		Канада	Канада	Canada		
+CA	CA-AB	391186	Альберта	Альберта	Alberta	CA48	CAN.1_1
+CA	CA-BC	390867		Британская Колумбия	British Columbia	CA59	CAN.2_1
+CA	CA-MB	390841	Манитоба	Манитоба	Manitoba	CA46	CAN.3_1
+CA	CA-NB	68942		Нью-Брансуик	New Brunswick	CA13	CAN.4_1
+CA	CA-NL	391196		Ньюфаундленд и Лабрадор	Newfoundland and Labrador	CA10	CAN.5_1
+CA	CA-NS	390558		Новая Шотландия	Nova Scotia	CA12	CAN.7_1
+CA	CA-NT	391220		Северо-Западные территории	Northwest Territories	CA61	CAN.6_1
+CA	CA-NU	390840	Нунавут	Нунавут	Nunavut	CA62	CAN.8_1
+CA	CA-ON	68841		Онтарио	Ontario	CA35	CAN.9_1
+CA	CA-PE	391115		Остров Принца Эдуарда	Prince Edward Island	CA11	CAN.10_1
+CA	CA-QC	61549	Квебек	Квебек	Quebec	CA24	CAN.11_1
+CA	CA-SK	391178		Саскачеван	Saskatchewan	CA47	CAN.12_1
+CA	CA-YT	391455		Юкон	Yukon	CA60	CAN.13_1
+CD	COD		Конго	Конго - Киншаса	Congo - Kinshasa		
+CD	CD-BC	193090		Центральное Конго	Kongo Central		
+CD	CD-BU	192820			Lower Uele		
+CD	CD-EQ	193084			Équateur		
+CD	CD-HK	193085		Верхняя Катанга	Haut-Katanga		
+CD	CD-HL	193086		Верхнее Ломами	Haut-Lomami		
+CD	CD-HU	192817			Upper Uele		
+CD	CD-IT	192818		Итури	Ituri		
+CD	CD-KC	5646599		Лулуа	Central Kasai		
+CD	CD-KE	3654168		Восточное Касаи	Kasaï-Oriental		
+CD	CD-KG	193091		Кванго	Kwango		
+CD	CD-KL	5646653		Квилу	Kwilu		
+CD	CD-KN	5646651			Kinshasa		
+CD	CD-KS	3652373		Касаи	Kasai		
+CD	CD-LO	5646600		Ломами	Lomami		
+CD	CD-LU	5646601		Луалаба	Lualaba		
+CD	CD-MA	5642697		Маниема	Maniema		
+CD	CD-MN	5647368		Маи-Ндомбе	Mai-Ndombe		
+CD	CD-MO	192821		Монгала	Mongala		
+CD	CD-NK	5642698		Северное Киву	North Kivu		
+CD	CD-NU	192822		Северное Убанги	Nord-Ubangi		
+CD	CD-SA	193099		Санкуру	Sankuru		
+CD	CD-SK	5642699		Южное Киву	South Kivu		
+CD	CD-SU	193101		Южное Убанги	Sud-Ubangi		
+CD	CD-TA	193102		Танганьика	Tanganyika		
+CD	CD-TO	192819		Чопо	Tshopo		
+CD	CD-TU	193083		Чуапа	Tshuapa		
+CF	CAF		Орталық Африка Республикасы	Центрально-Африканская Республика	Central African Republic		
+CF	CF-AC	2954787		Уам	Ouham		
+CF	CF-BB	2634506		Бамбинги-Бангоран	Bamingui-Bangoran		
+CF	CF-BGF	7322726	Банги	Банги	Bangui		
+CF	CF-BK	2634533		Нижнее Котто	Basse-Kotto		
+CF	CF-HK	2634510		Верхнее Котто	Haute-Kotto		
+CF	CF-HM	2634528		Верхнее Мбому	Haut-Mbomou		
+CF	CF-HS	2954783		Мамбере-Кадеи	Mambéré-Kadéï		
+CF	CF-KB	2954784		Нана-Гребизи	Nana-Grébizi		
+CF	CF-KG	2954782		Кемо	Kémo		
+CF	CF-LB	3564719		Лобае	Lobaye		
+CF	CF-MB	2634531		Мбому	Mbomou		
+CF	CF-MP	2954675		Омбелла-Мпоко	Ombella-M'Poko		
+CF	CF-NM	2954785		Нана-Мамбере	Nana-Mambéré		
+CF	CF-OP	2954276		Уам-Пенде	Ouham-Pendé		
+CF	CF-SE	2954788		Санга-Мбаэре	Sangha-Mbaéré		
+CF	CF-UK	2954786		Уака	Ouaka		
+CF	CF-VK	2634498		Вакага	Vakaga		
+CG	COG		Конго-Браззавиль Республикасы	Конго - Браззавиль	Congo - Brazzaville		
+CG	CG-11	3220587		Буэнза	Bouenza Department		
+CG	CG-12	3220595		Пул	Pool Department		
+CG	CG-13	3220596		Санга	Sangha		
+CG	CG-14	3220594		Плато	Plateaux Department		
+CG	CG-15	3220589		Западный Кювет	Cuvette-Ouest Department		
+CG	CG-16	3947631			Pointe-Noire (département)		
+CG	CG-2	3220592		Лекуму	Lékoumou Department		
+CG	CG-5	3220590		Куилу	Kouilou Department		
+CG	CG-7	3220591		Ликуала	Likouala		
+CG	CG-8	3220588		Кювет	Cuvette Department		
+CG	CG-9	3220593		Ниари	Niari Department		
+CG	CG-BZV	3947308			Brazzaville (department)		
+CH	CHE		Швейцария	Швейцария	Switzerland		
+CH	CH-AG	1686359		Аргау	Aargau		CHE.1_1
+CH	CH-AI	1686666		Аппенцелль-Иннерроден	Appenzell Innerrhoden		CHE.3_1
+CH	CH-AR	1686649		Аппенцелль-Аусерроден	Appenzell Ausserrhoden		CHE.2_1
+CH	CH-BE	1686344		Берн	Bern		CHE.6_1
+CH	CH-BL	1686366		Базель-Ланд	Basel-Landschaft		CHE.4_1
+CH	CH-BS	1699639		Базель-Штадт	Basel-City		CHE.5_1
+CH	CH-FR	1698314		Фрибур	Fribourg		CHE.7_1
+CH	CH-GE	1702419		Женева	Geneva		CHE.8_1
+CH	CH-GL	1685673		Гларус	Glarus		CHE.9_1
+CH	CH-GR	1686631		Граубюнден (Гризон)	Grisons		CHE.10_1
+CH	CH-JU	1697347		Юра	Jura		CHE.11_1
+CH	CH-LU	1685677		Люцерн	Lucerne		CHE.12_1
+CH	CH-NE	1702420		Невшатель	Neuchâtel		CHE.13_1
+CH	CH-NW	1686449		Нидвальден	Nidwalden		CHE.14_1
+CH	CH-OW	1686448		Обвальден	Obwalden		CHE.15_1
+CH	CH-SG	1687006		Санкт-Галлен	St. Gallen		CHE.16_1
+CH	CH-SH	1696112		Шаффхаузен	Schaffhausen		CHE.17_1
+CH	CH-SO	1701133		Золотурн	Solothurn		CHE.19_1
+CH	CH-SZ	1688583		Швиц	Schwyz		CHE.18_1
+CH	CH-TG	1693811		Тургау	Thurgau		CHE.20_1
+CH	CH-TI	1687730		Тичино	Ticino		CHE.21_1
+CH	CH-UR	1693971		Ури	Uri		CHE.22_1
+CH	CH-VD	1702421		Во	Vaud		CHE.24_1
+CH	CH-VS	1686699		Вале	Valais/Wallis		CHE.23_1
+CH	CH-ZG	1686447		Цуг	Zug		CHE.25_1
+CH	CH-ZH	1690227		Цюрих	Zurich		CHE.26_1
+CI	CIV		Кот-д’Ивуар	Кот-д’Ивуар	Côte d’Ivoire		
+CI	CI-AB	3377982		Абиджан	Abidjan		
+CI	CI-BS	3597522			Bas-Sassandra		
+CI	CI-CM	3578769			Comoé		
+CI	CI-DN	1609819		Денгеле	Denguélé District		
+CI	CI-GD	3596727		Го-Джибуа	Gôh-Djiboua		
+CI	CI-LC	3601645		Лак	Lacs		
+CI	CI-LG	3581398		Округ Лагюн	Lagunes		
+CI	CI-MG	3600378			Montagnes		
+CI	CI-SM	3601234		О-Сассандра	Sassandra-Marahoué		
+CI	CI-SV	1609809		Саван	Savanes		
+CI	CI-VB	1609817		Валле-дю-Бандама	Vallée du Bandama		
+CI	CI-WR	3603714			Woroba		
+CI	CI-YM	3601243		Ямусукро	Yamoussoukro		
+CI	CI-ZZ	1609813		Занзан	Zanzan		
+CL	CHL		Чили	Чили	Chile		
+CL	CL-AI	305693		Айсен-дель-Хенераль-Карлос-Ибаньес-дель-Кампо	Aysen del General Carlos Ibanez del Campo Region	CL11	CHL.1_1
+CL	CL-AN	240932		Антофагаста	Antofagasta Region	CL02	CHL.2_1
+CL	CL-AP	238392		Арика-и-Паринакота	Arica y Parinacota Region	CL15	CHL.4_1
+CL	CL-AR	296378		Араукания	Araucania Region	CL09	CHL.3_1
+CL	CL-AT	271889		Атакама	Atacama Region	CL03	CHL.5_1
+CL	CL-BI	252891		Био-Био	Biobio Region	CL08	CHL.6_1
+CL	CL-CO	231672		Кокимбо	Coquimbo Region	CL04	CHL.7_1
+CL	CL-LI	206487		Либертадор-Хенераль-Бернардо-О’Хиггинс	O'Higgins Region	CL06	
+CL	CL-LL	274991		Лос-Лагос	Los Lagos Region	CL10	CHL.9_1
+CL	CL-LR	274988		Лос-Риос	Los Ríos	CL14	CHL.10_1
+CL	CL-MA	301542		Магальянес-и-ла-Антарктика-Чилена	Magallanes and Chilean Antarctica Region	CL12	CHL.11_1
+CL	CL-ML	239882		Мауле	Maule Region	CL07	CHL.12_1
+CL	CL-NB	7421025		Ньюбле	Nuble Region	CL16	
+CL	CL-RM	198848		Столичная область	Santiago Metropolitan Region	CL13	
+CL	CL-TA	238393		Тарапака	Tarapacá Region	CL01	CHL.15_1
+CL	CL-VS	198847		Вальпараисо	Valparaiso Region	CL05	CHL.16_1
+CM	CMR		Камерун	Камерун	Cameroon		
+CM	CM-AD	2750694		Адамава	Adamawa		
+CM	CM-CE	2750789		Центральный регион	Centre		
+CM	CM-EN	2749663		Крайнесеверный регион	Far-North		
+CM	CM-ES	2750738		Восточный регион	East		
+CM	CM-LT	2750851		Прибрежный регион	Littoral		
+CM	CM-NO	2750662		Северный регион	North		
+CM	CM-NW	2750874		Северо-Западный регион	Northwest		
+CM	CM-OU	6312404		Западный регион	West		
+CM	CM-SU	2750833		Южный регион	South		
+CM	CM-SW	2750875		Юго-Западный регион	Southwest		
+CN	CHN		Қытай	Китай	China		
+CN	CN-AH	913011	Аньхой	Аньхой	Anhui	CN12	CHN.1_1
+CN	CN-BJ	912940	Бейжің	Пекин	Beijing	CN01	CHN.2_1
+CN	CN-CQ	913069		Чунцин	Chongqing	CN22	CHN.3_1
+CN	CN-FJ	553303		Фуцзянь	Fujian	CN13	CHN.4_1
+CN	CN-GD	911844	Гуандун	Гуандун	Guangdong	CN19	CHN.6_1
+CN	CN-GS	153314	Ганьсу	Ганьсу	Gansu	CN28	CHN.5_1
+CN	CN-GX	286342		Гуанси-Чжуанский автономный район	Guangxi	CN20	CHN.7_1
+CN	CN-GZ	286937		Гуйчжоу	Guizhou	CN24	CHN.8_1
+CN	CN-HA	407492	Хэнань	Хэнань	Henan	CN16	CHN.12_1
+CN	CN-HB	913106	Хубэй	Хубэй	Hubei	CN17	CHN.13_1
+CN	CN-HE	912998		Хэбэй	Hebei	CN03	CHN.10_1
+CN	CN-HI	2128285	Хайнань	Хайнань	Hainan	CN21	CHN.9_1
+CN	CN-HL	199073		Хэйлунцзян	Heilongjiang	CN08	CHN.11_1
+CN	CN-HN	913073		Хунань	Hunan	CN18	CHN.14_1
+CN	CN-JL	198590		Гирин	Jilin	CN07	CHN.17_1
+CN	CN-JS	913012		Цзянсу	Jiangsu	CN10	CHN.15_1
+CN	CN-JX	913109		Цзянси	Jiangxi	CN14	CHN.16_1
+CN	CN-LN	912942		Ляонин	Liaoning	CN06	CHN.18_1
+CN	CN-NM	161349	Ішкі Моңғолия	Внутренняя Монголия	Inner Mongolia	CN05	CHN.19_1
+CN	CN-NX	913101	Нинся	Нинся-Хуэйский автономный район	Ningxia	CN30	CHN.20_1
+CN	CN-QH	153269		Цинхай	Qinghai	CN29	CHN.21_1
+CN	CN-SC	913068	Сычуань	Сычуань	Sichuan	CN23	CHN.26_1
+CN	CN-SD	913006		Шаньдун	Shandong	CN15	CHN.23_1
+CN	CN-SH	913067	Шанхай	Шанхай	Shanghai	CN09	CHN.24_1
+CN	CN-SN	913100		Шэньси	Shaanxi	CN27	CHN.22_1
+CN	CN-SX	913105		Шаньси	Shanxi	CN04	CHN.25_1
+CN	CN-TJ	912999	Тяньцзинь	Тяньцзинь	Tianjin	CN02	CHN.27_1
+CN	CN-XJ	153310	Шыңжаң Ұйғыр автономиялық ауданы	Синьцзян	Xinjiang	CN31	CHN.28_1
+CN	CN-XZ	153292		Тибет	Xizang	CN26	CHN.29_1
+CN	CN-YN	913094		Юньнань	Yunnan	CN25	CHN.30_1
+CN	CN-ZJ	553302		Чжэцзян	Zhejiang	CN11	CHN.31_1
+CO	COL		Колумбия	Колумбия	Colombia		
+CO	CO-AMA	1303962		Амасонас	Amazonas	CO91	COL.1_1
+CO	CO-ANT	1315120			Antioquia	CO05	COL.2_1
+CO	CO-ARA	1388045			Arauca	CO81	COL.3_1
+CO	CO-ATL	1315209			Atlántico	CO08	COL.4_1
+CO	CO-BOL	1316581			Bolívar	CO13	COL.5_1
+CO	CO-BOY	1390144			Boyacá	CO15	COL.6_1
+CO	CO-CAL	396705		Калдас	Caldas	CO17	COL.7_1
+CO	CO-CAQ	1394843			Caquetá	CO18	COL.8_1
+CO	CO-CAS	1392025			Casanare	CO85	COL.9_1
+CO	CO-CAU	1392085		Каука	Cauca	CO19	COL.10_1
+CO	CO-CES	1317223			Cesar	CO20	COL.11_1
+CO	CO-CHO	1322131			Chocó	CO27	COL.12_1
+CO	CO-COR	1321032			Córdoba	CO23	COL.13_1
+CO	CO-CUN	1305533			Cundinamarca	CO25	COL.14_1
+CO	CO-DC	12893646			Bogota, Capital District	CO11	
+CO	CO-GUA	1385038			Guainía	CO94	COL.15_1
+CO	CO-GUV	1380540		Гуавьяре	Guaviare	CO95	COL.16_1
+CO	CO-HUI	1396291			Huila	CO41	COL.17_1
+CO	CO-LAG	1321379		Гуахира	La Guajira	CO44	COL.18_1
+CO	CO-MAG	1319097			Magdalena	CO47	COL.19_1
+CO	CO-MET	1305166			Meta	CO50	COL.20_1
+CO	CO-NAR	1380130		Нариньо	Nariño	CO52	COL.21_1
+CO	CO-NSA	1324192			Norte de Santander	CO54	COL.22_1
+CO	CO-PUT	1375357			Putumayo	CO86	COL.23_1
+CO	CO-QUI	1331230			Quindío	CO63	COL.24_1
+CO	CO-RIS	1374221			Risaralda	CO66	COL.25_1
+CO	CO-SAN	1372374			Santander	CO68	COL.27_1
+CO	CO-SAP	2181889			Archipelago of San Andrés, Providencia and Santa Catalina	CO88	
+CO	CO-SUC	1320759			Sucre	CO70	COL.28_1
+CO	CO-TOL	1309495			Tolima	CO73	COL.29_1
+CO	CO-VAC	1322825			Valle del Cauca	CO76	COL.30_1
+CO	CO-VAU	1359366			Vaupés	CO97	COL.31_1
+CO	CO-VID	1357098		Вичада	Vichada	CO99	COL.32_1
+CR	CRI		Коста-Рика	Коста-Рика	Costa Rica		
+CR	CR-A	3222933		Алахуэла	Alajuela Province		
+CR	CR-C	3223054		Картаго	Cartago Province		
+CR	CR-G	3222919		Гуанакасте	Guanacaste		
+CR	CR-H	3221947		Эредия	Heredia Province		
+CR	CR-L	3223056		Лимон	Limón Province		
+CR	CR-P	3223028			Puntarenas Province		
+CR	CR-SJ	3223004			San Jose Province		
+CU	CUB		Куба	Куба	Cuba		
+CU	CU-01	1854617		Пинар-дель-Рио	Pinar del Rio		
+CU	CU-03	1854615		Гавана	Havana		
+CU	CU-04	1854616		Матансас	Matanzas		
+CU	CU-05	1923804		Вилья-Клара	Villa Clara		
+CU	CU-06	1854632		Сьенфуэгос	Cienfuegos		
+CU	CU-07	1923793		Санкти-Спиритус	Sancti Spiritus		
+CU	CU-08	1854631		Сьего-де-Авила	Ciego de Avila		
+CU	CU-09	1854630		Камагуэй	Camagüey		
+CU	CU-10	1854636		Лас-Тунас	Las Tunas		
+CU	CU-11	1854635		Ольгин	Holguín		
+CU	CU-12	1854633		Гранма	Granma		
+CU	CU-13	1854638		Сантьяго-де-Куба	Santiago de Cuba		
+CU	CU-14	1854634		Гуантанамо	Guantánamo		
+CU	CU-15	2576644		Артемиса	Artemisa		
+CU	CU-16	2579313		Маябеке	Mayabeque		
+CU	CU-99	1854614		Остров Хувентуд	Isle of Youth		
+CV	CPV		Кабо-Верде	Кабо-Верде	Cape Verde		
+CV	CV-BR	3830196			Brava		
+CV	CV-BV	3830195			Boa Vista		
+CV	CV-CA	4021581			Santa Catarina		
+CV	CV-CF	4021362			Santa Catarina do Fogo		
+CV	CV-CR	4021582			Santa Cruz		
+CV	CV-MA	3830197			Maio		
+CV	CV-MO	4021361		Моштейруш	Mosteiros		
+CV	CV-PA	4019982			Paul		
+CV	CV-PN	4019980		Порту Нову	Porto Novo		
+CV	CV-PR	4021586			Praia		
+CV	CV-RB	4019942			Ribeira Brava		
+CV	CV-RG	4019981			Ribeira Grande		
+CV	CV-RS	4021587			Ribeira Grande de Santiago		
+CV	CV-SD	4021585			São Domingos		
+CV	CV-SF	4021363			São Filipe		
+CV	CV-SL	3830198			Sal		
+CV	CV-SM	4021579			São Miguel		
+CV	CV-SO	4021584			São Lourenço dos Órgãos		
+CV	CV-SS	4021583			São Salvador do Mundo		
+CV	CV-SV	3830199			São Vicente		
+CV	CV-TA	4021580			Tarrafal		
+CV	CV-TS	4019943			Tarrafal de São Nicolau		
+CY	CYP		Кипр	Кипр	Cyprus		
+CY	CY-01	3264382	Никосия	район Никосия	Nicosia District		
+CY	CY-02	2087230		район Лимасол	Limassol District		
+CY	CY-03	2087229		район Ларнака	Larnaca District		
+CY	CY-04	3264447		район Фамагуста	Famagusta District		
+CY	CY-05	3263729		район Пафос	Paphos District		
+CY	CY-06	3264494		Кирения	Girne District		
+CZ	CZE		Чехия	Чехия	Czechia		
+CZ	CZ-10	435514	Прага	Прага	Prague		CZE.11_1
+CZ	CZ-20	442397		Среднечешский край	Central Bohemian Region		CZE.12_1
+CZ	CZ-31	442321		Южночешский край	South Bohemian Region		CZE.1_1
+CZ	CZ-32	442466		Пльзенский край	Plzeň Region		CZE.10_1
+CZ	CZ-41	442314		Карловарский край	Karlovy Vary Region		CZE.3_1
+CZ	CZ-42	442452		Устецкий край	Ústí nad Labem Region		CZE.13_1
+CZ	CZ-51	442455		Либерецкий край	Liberec Region		CZE.6_1
+CZ	CZ-52	442463		Краловеградецкий край	Hradec Králové Region		CZE.5_1
+CZ	CZ-53	442460		Пардубицкий край	Pardubice Region		CZE.9_1
+CZ	CZ-63	442453		Край Высочина	Vysočina Region		CZE.4_1
+CZ	CZ-64	442311		Южноморавский край	South Moravian Region		CZE.2_1
+CZ	CZ-71	442459		Оломоуцкий край	Olomouc Region		CZE.8_1
+CZ	CZ-72	442449		Злинский край	Zlín Region		CZE.14_1
+CZ	CZ-80	442461		Моравскосилезский край	Moravian-Silesian Region		CZE.7_1
+DE	DEU		Германия	Германия	Germany		
+DE	DE-BB	62504	Бранденбург	Бранденбург	Brandenburg	DE4	DEU.4_1
+DE	DE-BE	62422	Берлин	Берлин	Berlin	DE3	DEU.3_1
+DE	DE-BW	62611	Баден-Вюртемберг	Баден-Вюртемберг	Baden-Württemberg	DE1	DEU.1_1
+DE	DE-BY	2145268	Бавария	Бавария	Bavaria	DE2	DEU.2_1
+DE	DE-HB	62718		Бремен	Bremen	DE5	DEU.5_1
+DE	DE-HE	62650		Гессен	Hesse	DE7	DEU.7_1
+DE	DE-HH	62782		Гамбург	Hamburg	DE6	DEU.6_1
+DE	DE-MV	28322		Мекленбург — Передняя Померания	Mecklenburg-Vorpommern	DE8	DEU.8_1
+DE	DE-NI	62771		Нижняя Саксония	Lower Saxony	DE9	DEU.9_1
+DE	DE-NW	62761		Северный Рейн — Вестфалия	North Rhine-Westphalia	DEA	DEU.10_1
+DE	DE-RP	62341		Рейнланд-Пфальц	Rhineland-Palatinate	DEB	DEU.11_1
+DE	DE-SH	51529		Шлезвиг-Гольштейн	Schleswig-Holstein	DEF	DEU.15_1
+DE	DE-SL	62372		Саар	Saarland	DEC	DEU.12_1
+DE	DE-SN	62467		Саксония	Saxony	DED	DEU.14_1
+DE	DE-ST	62607		Саксония-Анхальт	Saxony-Anhalt	DEE	DEU.13_1
+DE	DE-TH	62366	Тюрингия	Тюрингия	Thuringia	DEG	DEU.16_1
+DJ	DJI		Джибути	Джибути	Djibouti		
+DJ	DJ-AR	4027786		Арта	Arta		
+DJ	DJ-AS	3725240		Али-Сабих	Ali Sabieh		
+DJ	DJ-DI	3725233		Дикиль	Dikhil		
+DJ	DJ-DJ	3725245		Джибути	Djibouti		
+DJ	DJ-OB	3725121		Обок	Obock		
+DJ	DJ-TA	3725194		Таджура	Tadjourah		
+DK	DNK		Дания	Дания	Denmark		
+DK	DK-81	1319936	Солтүстік Ютландия	Северная Ютландия	North Denmark Region	DK05	DNK.3_1
+DK	DK-82	1319935	Орталық Ютландия	Центральная Ютландия	Central Denmark Region	DK04	DNK.2_1
+DK	DK-83	1319978	Оңтүстік Дания	Южная Дания	Region of Southern Denmark	DK03	DNK.5_1
+DK	DK-84	1320608	Астаналық облыс	Столичная область	Capital Region of Denmark	DK01	DNK.1_1
+DK	DK-85	1320370			Region Zealand	DK02	DNK.4_1
+DM	DMA		Доминика	Доминика	Dominica		
+DM	DM-02	2315027			Saint Andrew Parish		
+DM	DM-03	2314472			Saint David Parish		
+DM	DM-04	1793745			Saint George Parish		
+DM	DM-05	2315070			Saint John Parish		
+DM	DM-06	2325658			Saint Joseph Parish		
+DM	DM-07	2306401			Saint Luke Parish		
+DM	DM-08	2306400			Saint Mark Parish		
+DM	DM-09	2304770			Saint Patrick Parish		
+DM	DM-10	2325657			Saint Paul Parish		
+DM	DM-11	2325659			Saint Peter Parish		
+DO	DOM		Доминикан Республикасы	Доминиканская Республика	Dominican Republic		
+DO	DO-01	53161			Distrito Nacional		
+DO	DO-02	3421245			Azua		
+DO	DO-03	3420663			Baoruco		
+DO	DO-04	14761637			Barahona		
+DO	DO-05	3412367		Дахабон	Dajabón		
+DO	DO-06	3420664			Duarte		
+DO	DO-07	3420312			Elías Piña		
+DO	DO-09	3412918			Espaillat		
+DO	DO-10	14761638			Independencia Province		
+DO	DO-11	3422240		Ла-Альтаграсия	La Altagracia		
+DO	DO-12	3422258			La Romana		
+DO	DO-13	3420314		Ла-Вега	La Vega		
+DO	DO-14	3422241			María Trinidad Sánchez		
+DO	DO-15	3411021		Монте-Кристи	Monte Cristi		
+DO	DO-16	3421242		Педерналес	Pedernales		
+DO	DO-17	3421246			Peravia		
+DO	DO-18	3412919		Пуэрто-Плата	Puerto Plata		
+DO	DO-19	3420313			Hermanas Mirabal		
+DO	DO-20	3422242			Samaná		
+DO	DO-21	3422564			San Cristóbal		
+DO	DO-22	3420316			San Juan		
+DO	DO-23	3422259			San Pedro de Macorís		
+DO	DO-24	3420666			Sánchez Ramírez		
+DO	DO-25	3412920			Santiago		
+DO	DO-26	3412368			Santiago Rodríguez		
+DO	DO-27	3412369			Valverde		
+DO	DO-28	3420315			Monseñor Nouel		
+DO	DO-29	3420529		Монте-Плата	Monte Plata		
+DO	DO-30	3422239		Ато-Майор	Hato Mayor		
+DO	DO-31	3421243			San José de Ocoa		
+DO	DO-32	3422565			Santo Domingo		
+DZ	DZA		Алжир	Алжир	Algeria		
+DZ	DZ-01	1258650		Адрар	Adrar		
+DZ	DZ-02	1283740		Эш-Шелифф	Chlef		
+DZ	DZ-03	1280081		Лагуат	Laghouat		
+DZ	DZ-04	1278749		Умм-эль-Буаги	Oum El Bouaghi		
+DZ	DZ-05	1278748		Батна	Batna		
+DZ	DZ-06	1278765		Беджая	Bejaia		
+DZ	DZ-07	1280072		Бискра	Biskra		
+DZ	DZ-08	1258647		Бешар	Bechar		
+DZ	DZ-09	1283683	Блида	Блида	Blida		
+DZ	DZ-10	1283093			Bouira		
+DZ	DZ-11	1279667		Таманрассет	Tamanrasset		
+DZ	DZ-12	1280465		Тебесса	Tébessa		
+DZ	DZ-13	1280702		Тлемсен	Tlemcen		
+DZ	DZ-14	1281404		Тиарет	Tiaret		
+DZ	DZ-15	1283601		Тизи-Узу	Tizi Ouzou		
+DZ	DZ-16	157062	Алжир	Алжир	Algiers		
+DZ	DZ-17	1280073		Джельфа	Djelfa		
+DZ	DZ-18	1278746		Джиджель	Jijel		
+DZ	DZ-19	1278747		Сетиф	Setif		
+DZ	DZ-20	1281260		Саида	Saïda		
+DZ	DZ-21	1273552		Скикда	Skikda		
+DZ	DZ-22	1259189		Сиди-Бель-Аббес	Sidi Bel Abbès		
+DZ	DZ-23	1455599		Аннаба	Annaba		
+DZ	DZ-24	1273369		Гельма	Guelma		
+DZ	DZ-25	1273368		Константина	Constantine		
+DZ	DZ-26	1282111		Медеа	Médéa		
+DZ	DZ-27	1259191		Мостаганем	Mostaganem		
+DZ	DZ-28	1278767		Мсила	M'Sila		
+DZ	DZ-29	1259190		Маскара	Mascara		
+DZ	DZ-30	1279811		Уаргла	Ouargla		
+DZ	DZ-31	1259187		Оран	Oran		
+DZ	DZ-32	1258649		Эль-Баяд	El Bayadh		
+DZ	DZ-33	1279816		Иллизи	Illizi		
+DZ	DZ-34	1278766		Бордж-Бу-Арреридж	Bordj Bou Arreridj		
+DZ	DZ-35	1283608		Бумердес	Boumerdes		
+DZ	DZ-36	1455600		Эль-Тарф	El Tarf		
+DZ	DZ-37	1258651		Тиндуф	Tinduf		
+DZ	DZ-38	1282090		Тисемсильт	Tissemsilt		
+DZ	DZ-39	1280071		Эль-Уэд	El Oued		
+DZ	DZ-40	1280466		Хеншела	Khenchela		
+DZ	DZ-41	1283457		Сук-Ахрас	Souk Ahras		
+DZ	DZ-42	1286213		Типаза	Tipaza		
+DZ	DZ-43	1273544		Мила	Mila		
+DZ	DZ-44	1283678		Айн-Дефла	Aïn Defla		
+DZ	DZ-45	1258648		Наама	Naâma		
+DZ	DZ-46	1259188		Айн-Темушент	Aïn Témouchent		
+DZ	DZ-47	1279666		Гардая	Ghardaia		
+DZ	DZ-48	1282091		Гализан	Relizane		
+DZ	DZ-49	6528164		Тимимун	Timimoun Province		
+DZ	DZ-50	6528163		Бордж-Баджи-Мохтар	Bordj Badji Mokhtar		
+DZ	DZ-51	10489092		Улед-Джеллал	Ouled Djellal		
+DZ	DZ-52	6824843		Бени-Аббес	Beni Abbes		
+DZ	DZ-53	6824900		Ин-Салах	In Salah		
+DZ	DZ-54	6825881		Ин-Геззам	In Guezzam		
+DZ	DZ-55	6822397	Туггурт қаласы	Туггурт	Touggourt		
+DZ	DZ-56	6825876		Джанет	Djanet		
+DZ	DZ-57	6825874			El M'Ghair		
+DZ	DZ-58	6825901		Эль-Голеа	El Menia		
+DZ	DZ-59	20442307			Aflou		
+DZ	DZ-60	20419608			Barika		
+DZ	DZ-61	20420206			El Kantara		
+DZ	DZ-62	20421910			Bir El Ater		
+DZ	DZ-64	20442362			Ksar Chellala		
+DZ	DZ-65	20442406			Aïn Oussara		
+DZ	DZ-66	20812604			Messaad		
+DZ	DZ-67	20953792			Ksar El Boukhari Province		
+DZ	DZ-68	20819318			Bou Saâda Province		
+DZ	DZ-69	20816671			El Abiodh Sidi Cheikh Province		
+EC	ECU		Эквадор	Эквадор	Ecuador		
+EC	EC-A	107886			Azuay		ECU.1_1
+EC	EC-B	108899			Bolívar		ECU.2_1
+EC	EC-C	114048			Carchi		ECU.4_1
+EC	EC-D	114245			Orellana		ECU.17_1
+EC	EC-E	113237			Esmeraldas		ECU.8_1
+EC	EC-F	108720			Cañar		ECU.3_1
+EC	EC-G	109468			Guayas		ECU.10_1
+EC	EC-H	108860			Chimborazo		ECU.5_1
+EC	EC-I	113982			Imbabura		ECU.11_1
+EC	EC-L	108088			Loja		ECU.12_1
+EC	EC-M	112910		Манаби	Manabí		ECU.14_1
+EC	EC-N	114276			Napo		ECU.16_1
+EC	EC-O	958681			El Oro		ECU.7_1
+EC	EC-P	113722			Pichincha		ECU.19_1
+EC	EC-R	109248			Los Ríos		ECU.13_1
+EC	EC-S	108521			Morona Santiago		ECU.15_1
+EC	EC-SD	113721			Santo Domingo de los Tsáchilas		ECU.21_1
+EC	EC-SE	109441		Санта-Элена	Santa Elena Province		ECU.20_1
+EC	EC-T	113442			Tungurahua		ECU.23_1
+EC	EC-U	114574			Sucumbíos		ECU.22_1
+EC	EC-W	1628150		Галапагос	Galápagos		ECU.9_1
+EC	EC-X	963072			Cotopaxi		ECU.6_1
+EC	EC-Y	113869			Pastaza		ECU.18_1
+EC	EC-Z	108326			Zamora Chinchipe		ECU.24_1
+EE	EST		Эстония	Эстония	Estonia		
+EE	EE-37	350585		Уезд Харьюмаа	Harju County		EST.1_1
+EE	EE-39	350340		Уезд Хийумаа	Hiiu County		EST.2_1
+EE	EE-45	350459		Уезд Ида-Вирумаа	Ida-Viru County		EST.3_1
+EE	EE-50	354089		Уезд Йыгевамаа	Jõgeva County		EST.5_1
+EE	EE-52	353776		Уезд Ярвамаа	Järva County		EST.4_1
+EE	EE-56	350424		Уезд Ляэнемаа	Lääne County		EST.7_1
+EE	EE-60	351063		Уезд Ляэне-Вирумаа	Lääne-Viru County		EST.6_1
+EE	EE-64	352454		Уезд Пылвамаа	Põlva County		EST.10_1
+EE	EE-68	350303		Уезд Пярнумаа	Pärnu County		EST.8_1
+EE	EE-71	353779		Уезд Рапламаа	Rapla County		EST.11_1
+EE	EE-74	350144		Уезд Сааремаа	Saare County		EST.12_1
+EE	EE-79	351246		Уезд Тартумаа	Tartu County		EST.13_1
+EE	EE-81	351379		Уезд Валгамаа	Valga County		EST.14_1
+EE	EE-84	352449		Уезд Вильяндимаа	Viljandi County		EST.15_1
+EE	EE-87	353812		Уезд Вырумаа	Võru County		EST.16_1
+EG	EGY		Мысыр	Египет	Egypt		
+EG	EG-ALX	3061846		Александрия	Alexandria		EGY.6_1
+EG	EG-ASN	3061757		Асуан	Aswan		EGY.17_1
+EG	EG-AST	3726184		Асьют	Asyut		EGY.18_1
+EG	EG-BA	3061758		Красное Море	Red Sea		EGY.2_1
+EG	EG-BH	3824513		Бухейра	Beheira		EGY.3_1
+EG	EG-BNS	3726170		Бени-Суэйф	Bani Sweif		EGY.19_1
+EG	EG-C	4103336		Каир	Cairo		EGY.11_1
+EG	EG-DK	4103403		мухафаза Дакахлия	Dakahlia Governorate		EGY.1_1
+EG	EG-DT	4103404		Думьят	Damietta		EGY.21_1
+EG	EG-FYM	3726124		мухафаза Эль-Файюм	Faiyum		EGY.4_1
+EG	EG-GH	3584607		мухафаза Гарбия	Gharbiyya Governorate		EGY.5_1
+EG	EG-GZ	3824206		Гиза	Aj Jiza		EGY.8_1
+EG	EG-IS	3062184		Исмаилия	Al Ismailiya		EGY.7_1
+EG	EG-JS	3060793		Южный Синай	South Sinai		EGY.22_1
+EG	EG-KB	4103337		Кальюбия	Al Qalyubiya		EGY.12_1
+EG	EG-KFS	4103405		Кафр-эш-Шейх	Kafr El Sheikh		EGY.23_1
+EG	EG-KN	3726189		Кена	Qena		EGY.25_1
+EG	EG-LX	3726211		Луксор	Luxor		EGY.13_1
+EG	EG-MN	3726175		Эль-Минья	Al Minya		EGY.10_1
+EG	EG-MNF	3824207		мухафаза Минуфия	Monufia Governorate		EGY.9_1
+EG	EG-MT	3061826		Матрух	Matruh		EGY.24_1
+EG	EG-PTS	4103406		Порт-Саид	Port Said		EGY.20_1
+EG	EG-SHG	3726186		Сохаг	Suhaj		EGY.27_1
+EG	EG-SHR	4103407		мухафаза Шаркия	Al Sharqia Governorate		EGY.16_1
+EG	EG-SIN	3060792		Северный Синай	North Sinai		EGY.26_1
+EG	EG-SUZ	3062185		Суэц	Suez		EGY.15_1
+EG	EG-WAD	3061827		Новая Долина	New Valley		EGY.14_1
+ER	ERI		Эритрея	Эритрея	Eritrea		
+ER	ER-AN	4605384		Ансэба	Anseba		
+ER	ER-DK	4610935		Дэбуб-Кэй-Бахри	Southern Red Sea Region		
+ER	ER-DU	4610903		Дэбуб	Debub Region		
+ER	ER-GB	4605551		Гаш-Барка	Gash-Barka		
+ER	ER-MA	4610904		Маэкель	Maekel Region		
+ER	ER-SK	4610926		Сэмиэн-Кэй-Бахри	Northern Red Sea Region		
+ES	ESP		Испания	Испания	Spain		
+ES	ES-AN	349044		Андалусия	Andalusia	ES61	ESP.1_1
+ES	ES-AR	349045		Арагон	Aragon	ES24	ESP.2_1
+ES	ES-AS	349033	Астурия	Астурия	Asturias	ES12	
+ES	ES-CB	349013		Кантабрия	Cantabria	ES13	ESP.3_1
+ES	ES-CE	1154756	Сеута	Сеута	Ceuta	ES63	
+ES	ES-CL	349041		Кастилия и Леон	Castile and León	ES41	ESP.5_1
+ES	ES-CM	349052		Кастилия-Ла-Манча	Castile-La Mancha	ES42	ESP.4_1
+ES	ES-CN	349048		Канарские острова	Canary Islands	ES70	ESP.14_1
+ES	ES-CT	349053		Каталония	Catalonia	ES51	ESP.6_1
+ES	ES-EX	349050		Эстремадура	Extremadura	ES43	ESP.11_1
+ES	ES-GA	349036		Галисия	Galicia	ES11	ESP.12_1
+ES	ES-IB	348981	Балеар аралдары	Балеарские острова	Balearic Islands	ES53	ESP.13_1
+ES	ES-MC	349047		Мурсия	Region of Murcia	ES62	ESP.18_1
+ES	ES-MD	349055		Мадрид	Community of Madrid	ES30	ESP.8_1
+ES	ES-ML	1154757	Мелилья	Мелилья	Melilla	ES64	
+ES	ES-NC	349027		Наварра	Navarre	ES22	
+ES	ES-PV	349042		Страна Басков	Autonomous Community of the Basque Country	ES21	
+ES	ES-RI	348991		Риоха	Rioja	ES23	ESP.15_1
+ES	ES-VC	349043		Валенсия	Valencian Community	ES52	ESP.10_1
+ET	ETH		Эфиопия	Эфиопия	Ethiopia		
+ET	ET-AA	1707699		Аддис-Абеба	Addis Ababa		
+ET	ET-AF	1707249		Афар	Afar Region		
+ET	ET-AM	1707264		Амхара	Amhara Region		ETH.3_1
+ET	ET-BE	1707653		Бенишангул-Гумуз	Benishangul-Gumuz Region		
+ET	ET-DD	1707654		Дыре-Дауа	Dire Dawa		
+ET	ET-GA	1707655		Гамбела	Gambela Region		
+ET	ET-HA	1707700		Харари	Harar		
+ET	ET-OR	1707656		Оромия	Oromia Region		ETH.8_1
+ET	ET-SI	3306775		Сидама	Sidama		
+ET	ET-SO	1707658		Сомали	Somali Region		
+ET	ET-SW	13509372		Регион народов юго-запада Эфиопии	South West Ethiopia Peoples		
+ET	ET-TI	1707148		Тыграй	Tigray		
+ET	ET-r16827893	16827893			Central Ethiopia Regional State		
+FI	FIN		Финляндия	Финляндия	Finland		
+FI	FI-01	2375171		Аландские острова	Åland Islands		
+FI	FI-02	2067231		Южная Карелия	South Karelia		
+FI	FI-03	1702263		Этеля-Похьянмаа	South Ostrobothnia		
+FI	FI-04	918897		Этеля-Саво	South Savo		
+FI	FI-05	1997164		Кайнуу	Kainuu		
+FI	FI-06	1473990		Канта-Хяме	Kanta-Häme		
+FI	FI-07	1702330		Кески-Похьянмаа	Central Ostrobothnia		
+FI	FI-08	1701740		Центральная Финляндия	Central Finland		
+FI	FI-09	2102313		Кюменлааксо	Kymenlaakso		
+FI	FI-10	1724359		Лапландия	Lapland		
+FI	FI-11	1701741		Пирканмаа	Pirkanmaa		
+FI	FI-12	2000320		Похьянмаа	Ostrobothnia		
+FI	FI-13	1999428		Северная Карелия	North Karelia		
+FI	FI-14	1724360		Похьойс-Похьянмаа	North Ostrobothnia		
+FI	FI-15	918898		Северное Саво	North Savo		
+FI	FI-16	1703362		Пяйят-Хяме	Päijät-Häme		
+FI	FI-17	2000361		Сатакунта	Satakunta		
+FI	FI-18	37355		Уусимаа	Uusimaa		
+FI	FI-19	38092		Варсинайс-Суоми	Southwest Finland		
+FJ	FJI		Фиджи	Фиджи	Fiji		
+FJ	FJ-C	4632579			Central		
+FJ	FJ-E	4632580			Eastern		
+FJ	FJ-N	4632581			Northern		
+FJ	FJ-R	7223650			Rotuma		
+FJ	FJ-W	4632582			Western		
+FM	FSM		Микронезия	Федеративные Штаты Микронезии	Micronesia		
+FM	FM-KSA	3819480		Косраэ	Kosrae		
+FM	FM-PNI	3819481		Понпеи	Pohnpei		
+FM	FM-TRK	3819479			Chuuk		
+FM	FM-YAP	3819422			Yap		
+FR	FRA		Франция	Франция	France		
+FR	FR-20R	76910		Корсика	Corsica	FRM	FRA.5_1
+FR	FR-971	2562137		Гваделупа	Guadeloupe	FRY1	
+FR	FR-972	2473088		Мартиника	Martinique	FRY2	
+FR	FR-976	1363069		Майотта	Mayotte	FRY5	
+FR	FR-ARA	3792877		Овернь — Рона — Альпы	Auvergne-Rhône-Alpes	FRK	FRA.1_1
+FR	FR-BFC	3792878		Бургундия — Франш-Конте	Bourgogne – Franche-Comté	FRC	FRA.2_1
+FR	FR-BRE	102740		Бретань	Brittany	FRH	FRA.3_1
+FR	FR-CVL	8640		Центр — Долина Луары	Centre-Val de Loire	FRB	FRA.4_1
+FR	FR-GES	3792876		Гранд-Эст	Great East	FRF	FRA.6_1
+FR	FR-GF	2502058		Французская Гвиана	French Guiana	FRY3	
+FR	FR-HDF	4217435		О-де-Франс	Hauts-de-France	FRE	FRA.7_1
+FR	FR-IDF	8649		Иль-де-Франс	Ile-de-France	FR1	FRA.8_1
+FR	FR-NAQ	3792880		Новая Аквитания	Nouvelle-Aquitaine	FRI	FRA.10_1
+FR	FR-NOR	3793170		Нормандия	Normandy	FRD	FRA.9_1
+FR	FR-OCC	3792883		Окситания	Occitania	FRJ	FRA.11_1
+FR	FR-PAC	8654		Прованс — Альпы — Лазурный Берег	Provence-Alpes-Côte d'Azur	FRL	FRA.13_1
+FR	FR-PDL	8650		Земли Луары	Pays de la Loire	FRG	FRA.12_1
+FR	FR-RE	2470060	Реюньон	Реюньон	Réunion	FRY4	
+GA	GAB		Габон	Габон	Gabon		
+GA	GA-1	1243584		Эстуарий	Estuaire Province		
+GA	GA-2	1243580		Верхнее Огове	Haut-Ogooué Province		
+GA	GA-3	1243586		Среднее Огове	Moyen-Ogooué Province		
+GA	GA-4	1243583		Нгуние (провинция)	Ngounié Province		
+GA	GA-5	1243587		Ньянга	Nyanga Province		
+GA	GA-6	1243581		Огове-Ивиндо	Ogooué-Ivindo		
+GA	GA-7	1243588		Огове-Лоло	Ogooué-Lolo Province		
+GA	GA-8	1243589		Приморское Огове	Ogooué-Maritime Province		
+GA	GA-9	1243582		Волё-Нтем	Woleu-Ntem		
+GB	GBR		Ұлыбритания	Великобритания	United Kingdom		
+GB	GB-ENG	58447		Англия	England		GBR.1_1
+GB	GB-NIR	156393	Солтүстік Ирландия	Северная Ирландия	Northern Ireland		GBR.2_1
+GB	GB-SCT	58446	Шотландия	Шотландия	Scotland		GBR.3_1
+GB	GB-WLS	58437	Уэльс	Уэльс	Wales		GBR.4_1
+GD	GRD		Гренада	Гренада	Grenada		
+GD	GD-01	12344206			Saint Andrew		
+GD	GD-02	12344200			Saint David		
+GD	GD-03	12344153			Saint George		
+GD	GD-04	12343999			Saint John		
+GD	GD-05	12343976			Saint Mark		
+GD	GD-06	12342346			Saint Patrick		
+GD	GD-10	12335403			Carriacou and Petite Martinique		
+GE	GEO		Грузия	Грузия	Georgia		
+GE	GE-AB	3572912	Абхазия Автономиялық Республикасы	Абхазская Автономная Республика	Autonomous Republic of Abkhazia		
+GE	GE-AJ	1995970		Аджарская Автономная Республика	Autonomous Republic of Adjara		GEO.2_1
+GE	GE-GU	1995971		Гурия	Guria		GEO.3_1
+GE	GE-IM	1997289		Имеретия	Imereti		GEO.4_1
+GE	GE-KA	2000091		Кахетия	Kakheti		GEO.5_1
+GE	GE-KK	2000092		Нижняя Картли	Lower Kartli		GEO.6_1
+GE	GE-MM	2000090		Мцхета-Мтианети	Mtskheta-Mtianeti		GEO.7_1
+GE	GE-RL	1997284		Рача-Лечхуми и Нижняя Сванетия	Racha-Lechkhumi and Kvemo Svaneti		GEO.8_1
+GE	GE-SJ	1996031		Самцхе-Джавахети	Samtskhe-Javakheti		GEO.10_1
+GE	GE-SK	2000040		Шида-Картли	Shida Kartli		GEO.11_1
+GE	GE-SZ	1996076		Самегрело и Верхняя Сванетия	Samegrelo-Upper Svaneti		GEO.9_1
+GE	GE-TB	1996871	Тбилиси	Тбилиси	Tbilisi		GEO.12_1
+GH	GHA		Гана	Гана	Ghana		
+GH	GH-AA	1991849		Большая Аккра	Greater Accra Region		
+GH	GH-AF	10212840		Ахафо	Ahafo Region		
+GH	GH-AH	3330249		Ашанти	Ashanti Region		
+GH	GH-BE	10212839		Боно-Ист	Bono East Region		
+GH	GH-BO	3329833		Боно (область)	Bono Region		
+GH	GH-CP	3330281		Центральный регион	Central Region		
+GH	GH-EP	3498733		Восточный регион	Eastern Region		
+GH	GH-NE	10212837		Северо-Восточная область	North East Region		
+GH	GH-NP	3498732		Северный регион	Northern Region		
+GH	GH-OT	10211892		Оти (область)	Oti Region		
+GH	GH-SV	10212838		Саванна (область)	Savannah Region		
+GH	GH-TV	3328699		Вольта	Volta Region		
+GH	GH-UE	3327998		Верхний Восточный регион	Upper East Region		
+GH	GH-UW	3328013		Верхний Западный регион	Upper West Region		
+GH	GH-WN	10212841		Северо-Западная область (Гана)	Western North Region		
+GH	GH-WP	3498734		Западный регион	Western Region		
+GL	GRL		Гренландия	Гренландия	Greenland		
+GL	GL-AV	8514493		Аванаата	Avannaata		
+GL	GL-KU	8512366		Куяллек	Kujalleq		
+GL	GL-QE	8514368		Кекката	Qeqqata		
+GL	GL-QT	8514395		Кекерталик	Qeqertalik		
+GL	GL-SM	8515166		Сермерсоок	Sermersooq		
+GM	GMB		Гамбия	Гамбия	Gambia		
+GM	GM-B	3214211	Банжул	Банжул	Banjul		
+GM	GM-K	3774959			Kanifing Municipal Council		
+GM	GM-L	7224885		Нижняя Река (округ Гамбии)	Lower River Division		
+GM	GM-M	7224883		Центральная Река (округ Гамбии)	Central River Division		
+GM	GM-N	7224886		Северный Берег (округ Гамбии)	North Bank Division		
+GM	GM-U	7224884		Верхняя Река (округ Гамбии)	Upper River Division		
+GM	GM-W	7224888		Западный район	West Coast Division		
+GN	GIN		Гвинея	Гвинея	Guinea		
+GN	GN-B	3309644		Боке	Boké Region		
+GN	GN-C	3731500		Конакри	Conakry		
+GN	GN-D	3309805		Киндия (провинция)	Kindia Region		
+GN	GN-F	3403910		Фарана	Faranah Region		
+GN	GN-K	3403911		Канкан	Kankan Region		
+GN	GN-L	3308839		Лабе	Labé Region		
+GN	GN-M	3308938		Маму	Mamou Region		
+GN	GN-N	3399113		Нзерекоре (провинция)	Nzérékoré Region		
+GQ	GNQ		Экваторлық Гвинея	Экваториальная Гвинея	Equatorial Guinea		
+GQ	GQ-AN	2793215			Annobón		
+GQ	GQ-BN	2793216		Северный Биоко	Bioko Norte		
+GQ	GQ-BS	2793217		Южный Биоко	Bioko Sur		
+GQ	GQ-CS	3728411		Сентро-Сур	Centro Sur		
+GQ	GQ-DJ	12718664			Djibloho		
+GQ	GQ-KN	3728410		Ке-Нтем	Kié-Ntem		
+GQ	GQ-LI	3728364		Литораль	Litoral		
+GQ	GQ-WN	3728448		Веле-Нзас	Wele-Nzas		
+GR	GRC		Грекия	Греция	Greece		
+GR	GR-A	937937		периферия Восточная Македония и Фракия	Eastern Macedonia and Thrace	EL51	
+GR	GR-B	937958		периферия Центральная Македония	Central Macedonia	EL52	
+GR	GR-C	956701		периферия Западная Македония	Western Macedonia	EL53	
+GR	GR-D	554424		периферия Эпир	Epirus	EL54	
+GR	GR-E	958236		периферия Фессалия	Thessaly	EL61	
+GR	GR-F	957830		периферия Ионические острова	Ionian Islands	EL62	
+GR	GR-G	910919		периферия Западная Греция	Western Greece	EL63	
+GR	GR-H	910915		периферия Центральная Греция	Central Greece	EL64	
+GR	GR-I	957716		периферия Аттика	Attica	EL30	
+GR	GR-J	957717		периферия Пелопоннес	Peloponnese Region	EL65	
+GR	GR-K	958517		периферия Северные Эгейские острова	Northern Aegean	EL41	
+GR	GR-L	1851752		периферия Южные Эгейские острова	South Aegean	EL42	
+GR	GR-M	282436		периферия Крит	Region of Crete	EL43	
+GT	GTM		Гватемала	Гватемала	Guatemala		
+GT	GT-01	214704			Guatemala Department		
+GT	GT-02	214697		Эль-Прогресо	El Progreso		GTM.5_1
+GT	GT-03	214703		Сакатепекес	Sacatepéquez		GTM.16_1
+GT	GT-04	214715		Чимальтенанго	Chimaltenango		GTM.3_1
+GT	GT-05	214714		Эскуинтла	Escuintla		GTM.6_1
+GT	GT-06	9565597			Santa Rosa		GTM.18_1
+GT	GT-07	214713		Солола	Sololá		GTM.19_1
+GT	GT-08	214709		Тотоникапан	Totonicapán		GTM.21_1
+GT	GT-09	214710		Кесальтенанго	Quetzaltenango		GTM.13_1
+GT	GT-10	214696		Сучитепекес	Suchitepéquez		GTM.20_1
+GT	GT-11	214711		Реталулеу	Retalhuleu		GTM.15_1
+GT	GT-12	214707		Сан-Маркос	San Marcos		GTM.17_1
+GT	GT-13	214708		Гуэгуэтенанго	Huehuetenango		GTM.8_1
+GT	GT-14	214700		Киче	Quiché		GTM.14_1
+GT	GT-15	214712		Баха-Верапас	Baja Verapaz		GTM.2_1
+GT	GT-16	214695		Альта-Верапас	Alta Verapaz		GTM.1_1
+GT	GT-17	214699		Петен	Petén		GTM.12_1
+GT	GT-18	214705		Исабаль	Izabal		GTM.9_1
+GT	GT-19	214698		Сакапа	Zacapa		GTM.22_1
+GT	GT-20	214702		Чикимула	Chiquimula		GTM.4_1
+GT	GT-21	214706			Jalapa		GTM.10_1
+GT	GT-22	214716		Хутьяпа	Jutiapa		GTM.11_1
+GW	GNB		Гвинея-Бисау	Гвинея-Бисау	Guinea-Bissau		
+GW	GW-BA	1761578		Бафата (округ)	Bafatá Region		
+GW	GW-BL	1761581		Болама (округ)	Bolama Region		
+GW	GW-BM	1761579		Биомбо (округ)	Biombo Region		
+GW	GW-CA	1761582		Кашеу (округ)	Cacheu Region		
+GW	GW-GA	1761583		Габу (округ)	Gabu Region		
+GW	GW-OI	1761584		Ойо (округ)	Oio Region		
+GW	GW-QU	1761585		Кинара (округ)	Quinara Region		
+GW	GW-TO	1761586		Томбали (округ)	Tombali Region		
+GY	GUY		Гайана	Гайана	Guyana		
+GY	GY-BA	7105826			Barima-Waini		
+GY	GY-CU	7108866		Куюни-Мазаруни	Cuyuni-Mazaruni		
+GY	GY-DE	7105917			Demerara-Mahaica		
+GY	GY-EB	7109048			East Berbice-Corentyne		
+GY	GY-ES	7105894			Essequibo Islands		
+GY	GY-MA	7108958			Mahaica-Berbice		
+GY	GY-PM	7105874			Pomeroon-Supenaam		
+GY	GY-PT	7108941			Potaro-Siparuni		
+GY	GY-UD	7109155			Upper Demerara-Berbice		
+GY	GY-UT	7108944			Upper Takutu-Upper Essequibo		
+HN	HND		Гондурас	Гондурас	Honduras		
+HN	HN-AT	4627386			Atlántida		HND.1_1
+HN	HN-CH	4627314			Choluteca		HND.2_1
+HN	HN-CL	4627315			Colón		HND.3_1
+HN	HN-CM	12113927			Comayagua		HND.4_1
+HN	HN-CP	4627388			Copán		HND.5_1
+HN	HN-CR	4627389			Cortés		HND.6_1
+HN	HN-EP	4627316			El Paraíso		HND.7_1
+HN	HN-FM	4627390			Francisco Morazán		HND.8_1
+HN	HN-GD	3811537			Gracias a Dios		HND.9_1
+HN	HN-IB	4625745			Bay Islands		HND.11_1
+HN	HN-IN	4627391			Intibucá		HND.10_1
+HN	HN-LE	4627393			Lempira		HND.13_1
+HN	HN-LP	4627392			La Paz		HND.12_1
+HN	HN-OC	4627394			Ocotepeque		HND.14_1
+HN	HN-OL	4627317			Olancho		HND.15_1
+HN	HN-SB	4627395			Santa Bárbara		HND.16_1
+HN	HN-VA	4627318			Valle		HND.17_1
+HN	HN-YO	4627396			Yoro		HND.18_1
+HR	HRV		Хорватия	Хорватия	Croatia		
+HR	HR-01	226241		Загребская жупания	Zagreb County		HRV.21_1
+HR	HR-02	226223		Крапинско-Загорская жупания	Krapina-Zagorje County		HRV.8_1
+HR	HR-03	224139		Сисацко-Мославинская жупания	Sisak-Moslavina County		HRV.15_1
+HR	HR-04	226271		Карловацкая жупания	Karlovac County		HRV.6_1
+HR	HR-05	226210		Вараждинская жупания	Varaždin County		HRV.17_1
+HR	HR-06	226209		Копривницко-Крижевацкая жупания	Koprivnica-Križevci County		HRV.7_1
+HR	HR-07	224165		Беловарско-Билогорская жупания	Bjelovar-Bilogora County		HRV.1_1
+HR	HR-08	226452		Приморско-Горанская жупания	Primorje-Gorski Kotar County		HRV.13_1
+HR	HR-09	226465		Лицко-Сеньская жупания	Lika-Senj County		HRV.9_1
+HR	HR-10	222869		Вировитицко-Подравская жупания	Virovitica-Podravina County		HRV.18_1
+HR	HR-11	222870		Пожежско-Славонская жупания	Požega-Slavonia County		HRV.12_1
+HR	HR-12	222861		Бродско-Посавская жупания	Brod-Posavina County		HRV.2_1
+HR	HR-13	226726		Задарская жупания	Zadar County		HRV.20_1
+HR	HR-14	222646		Осиекско-Бараньская жупания	Osijek-Baranja County		HRV.11_1
+HR	HR-15	226741		Шибенско-Книнская жупания	Šibenik-Knin County		HRV.14_1
+HR	HR-16	222649		Вуковарско-Сремская жупания	Vukovar-Srijem County		HRV.19_1
+HR	HR-17	226749		Сплитско-Далматинская жупания	Split-Dalmatia County		HRV.16_1
+HR	HR-18	226351		Истрийская жупания	Istria County		HRV.5_1
+HR	HR-19	226750		Дубровницко-Неретванская жупания	Dubrovnik-Neretva County		HRV.3_1
+HR	HR-20	224183		Меджимурская жупания	Međimurje County		HRV.10_1
+HR	HR-21	226224		Город Загреб	City of Zagreb		HRV.4_1
+HT	HTI		Гаити	Гаити	Haiti		
+HT	HT-AR	392238		Артибонит	Artibonite Department		
+HT	HT-CE	392213			Centre Department		
+HT	HT-GA	391700			Département de la Grande-Anse		
+HT	HT-ND	392028			Département du Nord		
+HT	HT-NE	392189			Nord-Est Department		
+HT	HT-NI	391834			Département des Nippes		
+HT	HT-NO	391963			Nord-Ouest Department		
+HT	HT-OU	386871			Département de l'Ouest		
+HT	HT-SD	2744350			Sud Department		
+HT	HT-SE	391953			Département du Sud-Est		
+HU	HUN		Венгрия	Венгрия	Hungary		
+HU	HU-BA	22234		медье Баранья	Baranya		HUN.2_1
+HU	HU-BE	22266		медье Бекеш	Békés		HUN.3_1
+HU	HU-BK	22260		медье Бач-Кишкун	Bács-Kiskun		HUN.1_1
+HU	HU-BU	37244		Будапешт	Budapest		HUN.5_1
+HU	HU-BZ	22271		медье Боршод-Абауй-Земплен	Borsod-Abaúj-Zemplén		HUN.4_1
+HU	HU-CS	22265		медье Чонград-Чанад	Csongrád-Csanád		HUN.6_1
+HU	HU-FE	22255		медье Фейер	Fejér		HUN.7_1
+HU	HU-GS	22249		медье Дьёр-Мошон-Шопрон	Győr-Moson-Sopron		HUN.8_1
+HU	HU-HB	22267		медье Хайду-Бихар	Hajdú-Bihar		HUN.9_1
+HU	HU-HE	22273		медье Хевеш	Heves		HUN.10_1
+HU	HU-JN	26935		медье Яс-Надькун-Сольнок	Jász-Nagykun-Szolnok		HUN.11_1
+HU	HU-KE	22252		медье Комаром-Эстергом	Komárom-Esztergom		HUN.12_1
+HU	HU-NO	22274		медье Ноград	Nógrád		HUN.13_1
+HU	HU-PE	22259		вармедье Пешт	Pest		HUN.14_1
+HU	HU-SO	22225		медье Шомодь	Somogy		HUN.15_1
+HU	HU-SZ	22268		медье Саболч - Сатмар - Берег	Szabolcs-Szatmár-Bereg		HUN.16_1
+HU	HU-TO	22239		медье Тольна	Tolna		HUN.17_1
+HU	HU-VA	22250		медье Ваш	Vas		HUN.18_1
+HU	HU-VE	22278		медье Веспрем	Veszprém		HUN.19_1
+HU	HU-ZA	22238		медье Зала	Zala		HUN.20_1
+ID	IDN		Индонезия	Индонезия	Indonesia		
+ID	ID-AC	2390836		Ачех	Aceh	ID08	IDN.1_1
+ID	ID-BA	1615621		Бали	Bali	ID07	IDN.2_1
+ID	ID-BB	3797243		Банка-Белитунг	Bangka-Belitung Islands	ID15	IDN.3_1
+ID	ID-BE	2390837		Бенкулу	Bengkulu	ID10	IDN.5_1
+ID	ID-BT	2388356		Бантен	Banten	ID02	IDN.4_1
+ID	ID-GO	2388665		Горонтало	Gorontalo	ID20	IDN.6_1
+ID	ID-JA	2390838		Джамби	Jambi	ID16	IDN.8_1
+ID	ID-JB	2388361		Западная Ява	West Java	ID04	IDN.9_1
+ID	ID-JI	3438227		Восточная Ява	East Java	ID05	IDN.11_1
+ID	ID-JK	6362934		Особый столичный округ Джакарта	Special Capital Region of Jakarta	ID01	
+ID	ID-JT	2388357		Центральная Ява	Central Java	ID06	IDN.10_1
+ID	ID-KB	2388616		Западный Калимантан	West Kalimantan	ID21	IDN.12_1
+ID	ID-KI	5449459		Восточный Калимантан	East Kalimantan	ID24	IDN.15_1
+ID	ID-KR	3797244		Острова Риау	Riau Islands	ID12	IDN.16_1
+ID	ID-KS	2388615		Южный Калимантан	South Kalimantan	ID22	IDN.13_1
+ID	ID-KT	2388613		Центральный Калимантан	Central Kalimantan	ID23	IDN.14_1
+ID	ID-KU	5449460		Северный Калимантан	North Kalimantan	ID2A	
+ID	ID-LA	2390839		Лампунг	Lampung	ID17	IDN.17_1
+ID	ID-MA	2396795		Малуку	Maluku	ID25	IDN.19_1
+ID	ID-MU	2396796		Северное Малуку	North Maluku	ID26	IDN.18_1
+ID	ID-NB	1615622		Западная Нуса-Тенгара	West Nusa Tenggara	ID32	IDN.20_1
+ID	ID-NT	2396778		Восточная Нуса-Тенгара	East Nusa Tenggara	ID33	IDN.21_1
+ID	ID-PA	4521144		Папуа	Papua		
+ID	ID-PB	4521145		Западное Папуа	West Papua		IDN.22_1
+ID	ID-PD	14905625		Юго-Западное Папуа	Southwest Papua		
+ID	ID-PE	14309176		Горное Папуа	Highland Papua		
+ID	ID-PS	14309177		Южное Папуа	South Papua		
+ID	ID-PT	14309178		Центральное Папуа	Central Papua		
+ID	ID-RI	2390840		Риау	Riau	ID11	IDN.24_1
+ID	ID-SA	2388666		Северный Сулавеси	North Sulawesi	ID28	IDN.29_1
+ID	ID-SB	2390841		Западная Суматра	West Sumatra	ID13	IDN.30_1
+ID	ID-SG	2388668		Юго-Восточный Сулавеси	Southeast Sulawesi	ID27	IDN.28_1
+ID	ID-SN	2388667		Южный Сулавеси	South Sulawesi	ID29	IDN.26_1
+ID	ID-SR	2388669		Западный Сулавеси	West Sulawesi	ID31	IDN.25_1
+ID	ID-SS	2390842		Южная Суматра	South Sumatra	ID14	IDN.31_1
+ID	ID-ST	2388664		Центральный Сулавеси	Central Sulawesi	ID30	IDN.27_1
+ID	ID-SU	2390843		Северная Суматра	North Sumatra	ID09	IDN.32_1
+ID	ID-YO	5616105		Особый округ Джокьякарта	Special Region of Yogyakarta	ID03	IDN.33_1
+IE	IRL		Ирландия	Ирландия	Ireland		
+IE	IE-CE	334885		Клэр	County Clare		IRL.3_1
+IE	IE-CN	283679		Каван	County Cavan		IRL.2_1
+IE	IE-CO	332631		Корк	County Cork		IRL.4_1
+IE	IE-CW	285977	Карлоу	Карлоу	County Carlow		IRL.1_1
+IE	IE-D	282800		Дублин	County Dublin		IRL.6_1
+IE	IE-DL	283732			County Donegal		IRL.5_1
+IE	IE-G	335444			County Galway		IRL.7_1
+IE	IE-KE	285833	Килдэйр	Килдэр	County Kildare		IRL.9_1
+IE	IE-KK	285980	Килкенни	Килкенни	County Kilkenny		IRL.10_1
+IE	IE-KY	332622		Керри	County Kerry		IRL.8_1
+IE	IE-LD	335445		Лонгфорд	County Longford		IRL.14_1
+IE	IE-LH	1763195			County Louth		IRL.15_1
+IE	IE-LK	334898		Лимерик	County Limerick		IRL.13_1
+IE	IE-LM	284368		Литрим	County Leitrim		IRL.12_1
+IE	IE-LS	285915		Лиишь	County Laois		
+IE	IE-MH	282818	Мит	Мит	County Meath		IRL.17_1
+IE	IE-MN	283647			County Monaghan		IRL.18_1
+IE	IE-MO	338539			County Mayo		IRL.16_1
+IE	IE-OY	335442	Оффали	Оффали	County Offaly		IRL.19_1
+IE	IE-RN	335443		Роскоммон	County Roscommon		IRL.20_1
+IE	IE-SO	335330			County Sligo		IRL.21_1
+IE	IE-TA	334372		Типперэри	County Tipperary		IRL.22_1
+IE	IE-WD	283426		Уотерфорд	County Waterford		IRL.23_1
+IE	IE-WH	335446	Уэстмит	Уэстмит	County Westmeath		IRL.24_1
+IE	IE-WW	282760			County Wicklow		IRL.26_1
+IE	IE-WX	285981		Уэксфорд	County Wexford		IRL.25_1
+IL	ISR		Израиль	Израиль	Israel		
+IL	IL-D	1473952	Израильдің оңтүстік округі	Южный округ	South District		
+IL	IL-HA	1400966	Хайфа округі	Хайфский округ	Haifa District		
+IL	IL-JM	1384720	Иерусалим округі	Иерусалимский округ	Jerusalem District		
+IL	IL-M	1400928	Израильдің орталық округі	Центральный округ	Center District		
+IL	IL-TA	1400916	Тель-Авив округі	Тель-Авивский округ	Tel-Aviv District		
+IL	IL-Z	1375620		Северный округ	North District		
+IN	IND		Үндістан	Индия	India		
+IN	IN-AN	2025855		Андаманские и Никобарские острова	Andaman and Nicobar Islands	IN35	IND.1_1
+IN	IN-AP	2022095		Андхра-Прадеш	Andhra Pradesh	IN30	IND.2_1
+IN	IN-AR	2027346		Аруначал-Прадеш	Arunachal Pradesh	IN07	IND.3_1
+IN	IN-AS	2025886		Ассам	Assam	IN10	IND.4_1
+IN	IN-BR	1958982		Бихар	Bihar	IN22	IND.5_1
+IN	IN-CG	1972004		Чхаттисгарх	Chhattisgarh	IN29	IND.7_1
+IN	IN-CH	1942809		Чандигарх	Chandigarh	IN19	IND.6_1
+IN	IN-DH	1952530		Дадра и Нагар-Хавели и Даман и Диу	Dadra and Nagar Haveli and Daman and Diu		
+IN	IN-DL	1942586		Дели	Delhi	IN03	IND.25_1
+IN	IN-GA	11251493		Гоа	Goa	IN32	IND.10_1
+IN	IN-GJ	1949080		Гуджарат	Gujarat	IN12	IND.11_1
+IN	IN-HP	364186		Химачал-Прадеш	Himachal Pradesh	IN02	IND.13_1
+IN	IN-HR	1942601		Харьяна	Haryana	IN20	IND.12_1
+IN	IN-JH	1960191		Джаркханд	Jharkhand	IN23	IND.15_1
+IN	IN-JK	1943188		Джамму и Кашмир	Jammu and Kashmir		
+IN	IN-KA	2019939		Карнатака	Karnataka	IN31	IND.16_1
+IN	IN-KL	2018151		Керала	Kerala	IN17	IND.17_1
+IN	IN-LA	5515045		Ладакх	Ladakh		
+IN	IN-LD	2027460		Лакшадвип	Lakshadweep		
+IN	IN-MH	1950884		Махараштра	Maharashtra	IN14	IND.20_1
+IN	IN-ML	2027521		Мегхалая	Meghalaya	IN09	IND.22_1
+IN	IN-MN	2027869		Манипур	Manipur	IN24	IND.21_1
+IN	IN-MP	1950071		Мадхья-Прадеш	Madhya Pradesh	IN28	IND.19_1
+IN	IN-MZ	2029046		Мизорам	Mizoram	IN25	IND.23_1
+IN	IN-NL	2027973		Нагаленд	Nagaland	IN08	IND.24_1
+IN	IN-OD	1984022		Одиша	Odisha	IN27	IND.26_1
+IN	IN-PB	1942686		Пенджаб	Punjab	IN18	IND.28_1
+IN	IN-PY	107001		Пудуччери	Puducherry	IN34	IND.27_1
+IN	IN-RJ	1942920		Раджастхан	Rajasthan	IN04	IND.29_1
+IN	IN-SK	1791324		Сикким	Sikkim	IN06	IND.30_1
+IN	IN-TN	96905		Тамилнад	Tamil Nadu	IN33	IND.31_1
+IN	IN-TR	2026458		Трипура	Tripura	IN26	IND.33_1
+IN	IN-TS	3250963		Телангана	Telangana	IN36	IND.32_1
+IN	IN-UK	9987086		Уттаракханд	Uttarakhand	IN21	IND.35_1
+IN	IN-UP	1942587		Уттар-Прадеш	Uttar Pradesh	IN05	IND.34_1
+IN	IN-WB	1960177		Западная Бенгалия	West Bengal	IN11	IND.36_1
+IQ	IRQ		Ирак	Ирак	Iraq		
+IQ	IQ-AN	3242292		Анбар	Al-Anbar Governorate		
+IQ	IQ-AR	2969761		Эрбиль	Erbil Governorate		
+IQ	IQ-BA	3244379		Басра	Basra Governorate		
+IQ	IQ-BB	3244378		Бабиль	Babil Governorate		
+IQ	IQ-BG	3242293		Багдад (мухафаза)	Baghdad Governorate		
+IQ	IQ-DA	2969732	Дахук	Дахук	Duhok Governorate		
+IQ	IQ-DI	3242294		Дияла	Diyala Governorate		
+IQ	IQ-DQ	3244380		Ди-Кар	Dhi Qar Governorate		
+IQ	IQ-KA	3244381		Кербела	Karbala Governorate		
+IQ	IQ-KI	2969788		Киркук	Kirkuk Governorate		
+IQ	IQ-MA	3244382		Майсан	Maysan Governorate		
+IQ	IQ-MU	3244383		Мутанна	Muthanna Governorate		
+IQ	IQ-NA	3244384		Наджаф	Al-Najaf Governorate		
+IQ	IQ-NI	2969789		Найнава	Nineveh Governorate		
+IQ	IQ-QA	3244377		Кадисия	Al-Qadisiyah Governorate		
+IQ	IQ-SD	3242295		Салах-эд-Дин	Saladin Governorate		
+IQ	IQ-SU	2969790		мухафаза Сулеймания	Sulaymaniyah Governorate		
+IQ	IQ-WA	3244385		Васит	Wasit Governorate		
+IR	IRN		Иран	Иран	Iran		
+IR	IR-00	229958		Центральный остан	Markazi Province		IRN.19_1
+IR	IR-01	241472		Гилян	Gilan Province		IRN.8_1
+IR	IR-02	269900		Мазендеран	Mazandaran Province		IRN.20_1
+IR	IR-03	2232180		Восточный Азербайджан	East Azerbaijan Province		IRN.5_1
+IR	IR-04	241593	Батыс Әзірбайжан	Западный Азербайджан	West Azerbaijan Province		IRN.29_1
+IR	IR-05	241037		Керманшах	Kermanshah Province		IRN.14_1
+IR	IR-06	3661581		Хузестан	Khuzestan Province		IRN.15_1
+IR	IR-07	255446	Фарс облысы	Фарс	Fars Province		IRN.7_1
+IR	IR-08	229593		Керман	Kerman Province		IRN.13_1
+IR	IR-09	537657		Хорасан-Резави	Razavi Khorasan		IRN.24_1
+IR	IR-10	241475	Исфаһан (остан)	Исфахан	Isfahan Province		IRN.6_1
+IR	IR-11	537693		Систан и Белуджистан	Sistan and Baluchestan Province		IRN.26_1
+IR	IR-12	241546		Курдистан	Kurdistan Province		IRN.17_1
+IR	IR-13	241038		Хамадан	Hamadan Province		IRN.10_1
+IR	IR-14	230033		Чехармехаль и Бахтиария	Chaharmahal and Bakhtiyari Province		IRN.4_1
+IR	IR-15	229893		Лурестан	Lorestan Province		IRN.18_1
+IR	IR-16	229766		Илам	Ilam Province		IRN.12_1
+IR	IR-17	241478		Кохгилуйе и Бойерахмед	Kohgiluye and Buyer Ahmad Province		IRN.16_1
+IR	IR-18	269575	Бушеһр (остан)	Бушир	Bushehr Province		IRN.3_1
+IR	IR-19	241473		Зенджан	Zanjan Province		IRN.31_1
+IR	IR-20	241474		Семнан	Semnan Province		IRN.25_1
+IR	IR-21	3300249		Йезд	Yazd Province		IRN.30_1
+IR	IR-22	3385992		Хормозган	Hormozgan Province		IRN.11_1
+IR	IR-23	537701	Тегеран	Тегеран	Tehran Province		IRN.28_1
+IR	IR-24	269635	Ардебил (остан)	Ардебиль	Ardabil Province		IRN.2_1
+IR	IR-25	537702		Кум	Qom Province		IRN.23_1
+IR	IR-26	241471		Казвин	Qazvin Province		IRN.22_1
+IR	IR-27	269903		Голестан	Golestan Province		IRN.9_1
+IR	IR-28	225444		Северный Хорасан	North Khorasan Province		IRN.21_1
+IR	IR-29	537658		Южный Хорасан	South Khorasan Province		IRN.27_1
+IR	IR-30	1015996		Альборз	Alborz Province		IRN.1_1
+IS	ISL		Исландия	Исландия	Iceland		
+IS	IS-1	3881596		Хёвюдборгарсвайдид	Capital Region		
+IS	IS-2	4002388		Сюдюрнес	Southern Peninsula		
+IS	IS-3	4001119		Вестюрланд	Western Region		
+IS	IS-4	4001093		Вестфирдир	Westfjords Region		
+IS	IS-5	4001076		Нордюрланд-Вестра	Northwestern Region		
+IS	IS-6	4001055		Нордюрланд-Эйстра	Northeastern Region		
+IS	IS-7	4001011		Эйстюрланд	Eastern Region		
+IS	IS-8	4002410		Сюдюрланд	Southern Region		
+IT	ITA		Италия	Италия	Italy		
+IT	IT-21	44874		Пьемонт	Piedmont	ITC1	ITA.13_1
+IT	IT-23	45155		Валле-д’Аоста	Aosta Valley	ITC2	ITA.19_1
+IT	IT-25	44879		Ломбардия	Lombardy	ITC4	ITA.10_1
+IT	IT-32	45757		Трентино — Альто-Адидже	Trentino – Alto Adige/Südtirol		
+IT	IT-34	43648		Венето	Veneto	ITH3	ITA.20_1
+IT	IT-36	179296		Фриули — Венеция-Джулия	Friuli – Venezia Giulia	ITH4	ITA.7_1
+IT	IT-42	301482		Лигурия	Liguria	ITC3	ITA.9_1
+IT	IT-45	42611		Эмилия-Романья	Emilia-Romagna	ITH5	ITA.6_1
+IT	IT-52	41977		Тоскана	Tuscany	ITI1	ITA.16_1
+IT	IT-55	42004		Умбрия	Umbria	ITI2	ITA.18_1
+IT	IT-57	53060		Марке	Marche	ITI3	ITA.11_1
+IT	IT-62	40784		Лацио	Lazio	ITI4	ITA.8_1
+IT	IT-65	53937		Абруццо	Abruzzo	ITF1	ITA.1_1
+IT	IT-67	41256	Молизе	Молизе	Molise	ITF2	ITA.12_1
+IT	IT-72	40218		Кампания	Campania	ITF3	ITA.5_1
+IT	IT-75	40095		Апулия	Apulia	ITF4	ITA.2_1
+IT	IT-77	40137		Базиликата	Basilicata	ITF5	ITA.3_1
+IT	IT-78	1783980		Калабрия	Calabria	ITF6	ITA.4_1
+IT	IT-82	39152	Сицилия	Сицилия	Sicily	ITG1	ITA.15_1
+IT	IT-88	7361997		Сардиния	Sardinia	ITG2	ITA.14_1
+JM	JAM		Ямайка	Ямайка	Jamaica		
+JM	JM-01	6577227			Kingston		
+JM	JM-02	6577862			Saint Andrew		
+JM	JM-03	319362			Saint Thomas		
+JM	JM-04	319344			Portland		
+JM	JM-05	319343			Saint Mary		
+JM	JM-06	319340			Saint Ann		
+JM	JM-07	319341			Trelawny		
+JM	JM-08	319345			Saint James		
+JM	JM-09	319347			Hanover		
+JM	JM-10	319351			Westmoreland		
+JM	JM-11	319352			Saint Elizabeth		
+JM	JM-12	1637038			Manchester		
+JM	JM-13	1637035			Clarendon		
+JM	JM-14	1637037			Saint Catherine		
+JO	JOR		Иордания	Иордания	Jordan		
+JO	JO-AJ	2925616		Аджлун	Ajlun		
+JO	JO-AM	2926344		Амман	Amman		
+JO	JO-AQ	2926345		Акаба	Aqaba		
+JO	JO-AT	2926349		Эт-Тафила	Tafilah		
+JO	JO-AZ	2925597		Эз-Зарка	Zarqa		
+JO	JO-BA	2925596		Эль-Балка	Balqa		
+JO	JO-IR	2925617		Ирбид	Irbid		
+JO	JO-JA	2925599		Джараш	Jarash		
+JO	JO-KA	2926346		Эль-Карак	Karak Governorate		
+JO	JO-MA	2925608		Эль-Мафрак	Mafraq		
+JO	JO-MD	2926348		Мадаба	Madaba		
+JO	JO-MN	2926347		Маан	Maan		
+JP	JPN		Жапония	Япония	Japan		
+JP	JP-01	3795658		Хоккайдо	Hokkaido Prefecture		JPN.12_1
+JP	JP-02	1834655		Аомори	Aomori Prefecture		JPN.3_1
+JP	JP-03	3792412		Иватэ	Iwate Prefecture		JPN.16_1
+JP	JP-04	3790801		Мияги	Miyagi Prefecture		JPN.24_1
+JP	JP-05	3791413		Акита	Akita Prefecture		JPN.2_1
+JP	JP-06	3790869		Ямагата	Yamagata Prefecture		JPN.45_1
+JP	JP-07	1800608		Фукусима	Fukushima Prefecture		JPN.8_1
+JP	JP-08	2682940		Ибараки	Ibaraki Prefecture		JPN.14_1
+JP	JP-09	1800742		Тотиги	Tochigi Prefecture		JPN.39_1
+JP	JP-10	1851649		Гумма	Gunma Prefecture		JPN.10_1
+JP	JP-11	1768185		Сайтама	Saitama Prefecture		JPN.35_1
+JP	JP-12	2679957		Тиба	Chiba Prefecture		JPN.4_1
+JP	JP-13	1543125		Токио	Tokyo		JPN.41_1
+JP	JP-14	2689487		Канагава	Kanagawa Prefecture		JPN.19_1
+JP	JP-15	3559887		Ниигата	Niigata Prefecture		JPN.29_1
+JP	JP-16	3793529		Тояма	Toyama Prefecture		JPN.43_1
+JP	JP-17	3794726		Исикава	Ishikawa Prefecture		JPN.15_1
+JP	JP-18	357112		Фукуи	Fukui Prefecture		JPN.6_1
+JP	JP-19	3578391		Яманаси	Yamanashi Prefecture		JPN.47_1
+JP	JP-20	3560284		Нагано	Nagano Prefecture		JPN.26_1
+JP	JP-21	760746		Гифу	Gifu Prefecture		JPN.9_1
+JP	JP-22	3793581		Сидзуока	Shizuoka Prefecture		JPN.38_1
+JP	JP-23	3560336		Айти	Aichi Prefecture		JPN.1_1
+JP	JP-24	812190		Миэ	Mie Prefecture		JPN.23_1
+JP	JP-25	357800		Сига	Shiga Prefecture		JPN.36_1
+JP	JP-26	2137477		Киото	Kyoto Prefecture		JPN.22_1
+JP	JP-27	341906		Префектура Осака	Osaka Prefecture		JPN.33_1
+JP	JP-28	356912		Хёго	Hyogo Prefecture		JPN.13_1
+JP	JP-29	358631		Нара	Nara Prefecture		JPN.28_1
+JP	JP-30	908959		Вакаяма	Wakayama Prefecture		JPN.44_1
+JP	JP-31	3285636		Тоттори	Tottori Prefecture		JPN.42_1
+JP	JP-32	3346137		Симанэ	Shimane Prefecture		JPN.37_1
+JP	JP-33	3794962		Окаяма	Okayama Prefecture		JPN.31_1
+JP	JP-34	3218753			Hiroshima Prefecture		JPN.11_1
+JP	JP-35	4016543		Ямагути	Yamaguchi Prefecture		JPN.46_1
+JP	JP-36	3795000		Токусима	Tokushima Prefecture		JPN.40_1
+JP	JP-37	3795064		Кагава	Kagawa Prefecture		JPN.17_1
+JP	JP-38	3795063		Эхимэ	Ehime Prefecture		JPN.5_1
+JP	JP-39	3795031		Коти	Kochi Prefecture		JPN.20_1
+JP	JP-40	1553735		Фукуока	Fukuoka Prefecture		JPN.7_1
+JP	JP-41	1842150		Сага	Saga Prefecture		JPN.34_1
+JP	JP-42	1842151		Нагасаки	Nagasaki Prefecture		JPN.27_1
+JP	JP-43	1842185		Кумамото	Kumamoto Prefecture		JPN.21_1
+JP	JP-44	356911		Оита	Oita Prefecture		JPN.30_1
+JP	JP-45	1842184		Миядзаки	Miyazaki Prefecture		JPN.25_1
+JP	JP-46	1842186		Кагосима	Kagoshima Prefecture		JPN.18_1
+JP	JP-47	3795635		Префектура Окинава	Okinawa Prefecture		JPN.32_1
+KE	KEN		Кения	Кения	Kenya		
+KE	KE-01	3495537		Баринго	Baringo		KEN.1_1
+KE	KE-02	14649074		Бомет	Bomet		KEN.2_1
+KE	KE-03	3495538		Бунгома	Bungoma County		KEN.3_1
+KE	KE-04	3486321		Бусиа	Busia County		KEN.4_1
+KE	KE-05	11981582		Элгейо-Мараквет	Elgeyo-Marakwet County		KEN.5_1
+KE	KE-06	3495540			Embu		KEN.6_1
+KE	KE-07	3495541		Гарисса	Garissa		KEN.7_1
+KE	KE-08	3486017		Хома Бэй	Homa Bay County		KEN.8_1
+KE	KE-09	3495542		Исиоло	Isiolo		KEN.9_1
+KE	KE-10	3486020			Kajiado County		KEN.10_1
+KE	KE-11	3495543			Kakamega County		KEN.11_1
+KE	KE-12	3486288			Kericho County		KEN.12_1
+KE	KE-13	3495544			Kiambu		KEN.13_1
+KE	KE-14	3495545			Kilifi County		KEN.14_1
+KE	KE-15	3495546			Kirinyaga County		KEN.15_1
+KE	KE-16	3338140			Kisii County		KEN.16_1
+KE	KE-17	3486289			Kisumu County		KEN.17_1
+KE	KE-18	3495547			Kitui County		KEN.18_1
+KE	KE-19	3495548			Kwale		KEN.19_1
+KE	KE-20	3495549			Laikipia County		KEN.20_1
+KE	KE-21	3495550			Lamu		KEN.21_1
+KE	KE-22	3492707			Machakos County		KEN.22_1
+KE	KE-23	3492708			Makueni		KEN.23_1
+KE	KE-24	3495551			Mandera County		KEN.24_1
+KE	KE-25	3495552			Marsabit County		KEN.25_1
+KE	KE-26	3495553			Meru County		KEN.26_1
+KE	KE-27	3486018			Migori County		KEN.27_1
+KE	KE-28	3495554			Mombasa County		KEN.28_1
+KE	KE-29	3977580			Murang'a County		KEN.29_1
+KE	KE-30	3492709			Nairobi County		KEN.30_1
+KE	KE-31	14649082			Nakuru		KEN.31_1
+KE	KE-32	3495556			Nandi County		KEN.32_1
+KE	KE-33	3338145		Нарок	Narok		KEN.33_1
+KE	KE-34	3486290			Nyamira County		KEN.34_1
+KE	KE-35	3495557		Ньяндаруа	Nyandarua		KEN.35_1
+KE	KE-36	3495558		Ньери	Nyeri		KEN.36_1
+KE	KE-37	3495559			Samburu		KEN.37_1
+KE	KE-38	3486291			Siaya County		KEN.38_1
+KE	KE-39	3495560			Taita–Taveta		KEN.39_1
+KE	KE-40	3495561		Река Тана	Tana River County		KEN.40_1
+KE	KE-41	3495562			Tharaka-Nithi		KEN.41_1
+KE	KE-42	3495563		Занзойский округ	Trans-Nzoia County		KEN.42_1
+KE	KE-43	3495564			Turkana County		KEN.43_1
+KE	KE-44	3495565		Уасин-Гишу	Uasin Gishu County		KEN.44_1
+KE	KE-45	3486322		Вихига	Vihiga County		KEN.45_1
+KE	KE-46	3495566		Ваджир	Wajir County		KEN.46_1
+KE	KE-47	11981571		Западный покотский округ	West Pokot		KEN.47_1
+KG	KGZ		Қырғызстан	Киргизия	Kyrgyzstan		
+KG	KG-B	178019	Баткен облысы	Баткенская область	Batken Region		KGZ.1_1
+KG	KG-C	178026	Шу облысы	Чуйская область	Chuy Region		KGZ.3_1
+KG	KG-GB	8493930	Бішкек қаласы	город Бишкек	Bishkek City		KGZ.2_1
+KG	KG-GO	19059632	Ош қаласы	Ош	Osh City		KGZ.6_1
+KG	KG-J	178024	Жалалабат облысы	Джалал-Абадская область	Jalal-Abad Region		KGZ.4_1
+KG	KG-N	1251542	Нарын облысы	Нарынская область	Naryn Region		KGZ.5_1
+KG	KG-O	178020	Ош облысы	Ошская область	Osh Region		KGZ.7_1
+KG	KG-T	178023	Талас облысы	Таласская область	Talas Region		KGZ.8_1
+KG	KG-Y	178025	Ыстықкөл облысы	Иссык-Кульская область	Issyk-Kul Region		KGZ.9_1
+KH	KHM		Камбоджа	Камбоджа	Cambodia		
+KH	KH-1	2200390		Бантеаймеантьей	Bantey Meanchey		
+KH	KH-10	2200456		Кратьэх	Kratie		
+KH	KH-11	2200450		Мондолькири	Mondulkiri		
+KH	KH-12	2199033		Пномпень	Phnom Penh		
+KH	KH-13	2198922		Прэахвихеа	Preah Vihear		
+KH	KH-14	2200477		Прейвэнг	Prey Veng		
+KH	KH-15	2200278		Поусат	Pursat		
+KH	KH-16	2200301		Ратанакири	Ratanakiri		
+KH	KH-17	2200393		Сиемреап	Siem Reap		
+KH	KH-18	3279394		Прэахсэйханук	Khaet Preah Sihanouk		
+KH	KH-19	2198916		Стынгтраенг	Stung Treng		
+KH	KH-2	6608542		Баттамбанг	Battambang		
+KH	KH-20	2301441		Свайриенг	Svay Rieng		
+KH	KH-21	2200220		Такео	Takeo		
+KH	KH-22	2200402		Оддармеантьей	Oddar Meanchey		
+KH	KH-23	2200024		Каеп	Kep		
+KH	KH-24	2200322		Пайлин	Pailin		
+KH	KH-25	3714841		Тбоунгкхмум	Tbong Khmum		
+KH	KH-3	2200442		Кампонгтям	Kampong Cham		
+KH	KH-4	2200303		Кампонгчнанг	Kampong Chhnang		
+KH	KH-5	2215016		Кампонгспы	Kampong Speu		
+KH	KH-6	2198944		Кампонгтхом	Kampong Thom		
+KH	KH-7	2200183		Кампот	Kampot		
+KH	KH-8	2200251		Кандаль	Kandal		
+KH	KH-9	2199066		Кохконг	Koh Kong		
+KI	KIR		Кирибати	Кирибати	Kiribati		
+KI	KI-G	7229957			Gilbert Islands		
+KI	KI-L	7229956			Line Islands		
+KI	KI-P	7229955			Phoenix Islands		
+KM	COM		Комор аралдары	Коморы	Comoros		
+KM	KM-A	2955050		Анжуан	Anjouan		
+KM	KM-G	2955051		Нгазиджа	Grande Comore		
+KM	KM-M	2955018		Мвали	Moheli		
+KN	KNA		Сент-Китс және Невис	Сент-Китс и Невис	St. Kitts & Nevis		
+KN	KN-01	9280609			Christ Church Nichola Town		
+KN	KN-02	9280612			Saint Anne Sandy Point		
+KN	KN-03	9280615			Saint George Basseterre		
+KN	KN-04	9280621			Saint George Gingerland		
+KN	KN-05	9280620			Saint James Windward		
+KN	KN-06	9280610			Saint John Capisterre		
+KN	KN-07	224884			Saint John Figtree		
+KN	KN-08	9280617			Saint Mary Cayon		
+KN	KN-09	9280611			Saint Paul Capisterre		
+KN	KN-10	9280618			Saint Paul Charlestown		
+KN	KN-11	9280616			Saint Peter Basseterre		
+KN	KN-12	9280619			Saint Thomas Lowland		
+KN	KN-13	9280613			Saint Thomas Middle Island		
+KN	KN-15	9280614			Trinity Palmetto Point		
+KP	PRK		Солтүстік Корея	КНДР	North Korea		
+KP	KP-01	356443	Пхеньян	Пхеньян	P'yŏngyang		
+KP	KP-02	356419		Пхёнан-Намдо	South Pyongan		
+KP	KP-03	356540		Пхёнан-Пукто	North Pyongan		
+KP	KP-04	356392		Чагандо	Chagang		
+KP	KP-05	356533		Хванхэ-Намдо	South Hwanghae		
+KP	KP-06	356442		Хванхэ-Пукто	North Hwanghae		
+KP	KP-07	356535		Канвондо	Kangwon		
+KP	KP-08	356386		Хамгён-Намдо	South Hamgyong		
+KP	KP-09	3781418		Хамгён-Пукто	North Hamgyong		
+KP	KP-10	356379		Янгандо	Ryanggang		
+KP	KP-13	6648083		Насон	Rason		
+KP	KP-14	5453650		Нампхо	Nampo		
+KP	KP-15	5455268		Кэсон	Kaesong		
+KR	KOR		Оңтүстік Корея	Республика Корея	South Korea		
+KR	KR-11	2297418	Сеул	Сеул	Seoul		KOR.16_1
+KR	KR-26	2396450		Пусан	Busan		KOR.1_1
+KR	KR-27	2395674		Тэгу	Daegu		KOR.4_1
+KR	KR-28	2297419		Инчхон	Incheon		KOR.11_1
+KR	KR-30	2349984		Тэджон	Daejeon		KOR.5_1
+KR	KR-31	2395867		Ульсан	Ulsan		KOR.17_1
+KR	KR-41	2306392		Кёнгидо	Gyeonggi		KOR.8_1
+KR	KR-42	2308426		Канвондо	Gangwon State		KOR.6_1
+KR	KR-43	2327258		Чхунчхон-Пукто	North Chungcheong		KOR.2_1
+KR	KR-44	2327259		Чхунчхон-Намдо	South Chungcheong		KOR.3_1
+KR	KR-45	2355168			Jeonbuk-do		KOR.13_1
+KR	KR-47	2304454		Кёнсан-Пукто	North Gyeongsang		KOR.9_1
+KR	KR-48	2393403		Кёнсан-Намдо	South Gyeongsang		KOR.10_1
+KR	KR-49	2398560		Чеджудо	Jeju		KOR.12_1
+KR	KR-50	2349795		Седжон	Sejong		KOR.15_1
+KR	KR-r21039457	21039457			Jeonnam-Gwangju Special Metropolitan City		
+KW	KWT		Кувейт	Кувейт	Kuwait		
+KW	KW-AH	4579477		Ахмади	Ahmadi Governorate		
+KW	KW-FA	4579479		Фарвания	Farwaniya Governorate		
+KW	KW-HA	17903691		Хавалли	Hawalli Governorate		
+KW	KW-JA	4579481		Джахра	Jahra Governorate		
+KW	KW-KU	4579478		Асама	Capital Governorate		
+KW	KW-MU	4579482		Мубарак-эль-Кабир	Mubarak al-Kabir Governorate		
+KZ	KAZ		Қазақстан	Казахстан	Kazakhstan		
+KZ	KZ-10	14243026	Абай облысы	Абайская область	Abay Region		
+KZ	KZ-11	215743	Ақмола облысы	Акмолинская область	Akmola Region		
+KZ	KZ-15	215683	Ақтөбе облысы	Актюбинская область	Aqtöbe Region		
+KZ	KZ-19	215718	Алматы облысы	Алматинская область	Almaty Region		
+KZ	KZ-23	214834	Атырау облысы	Атырауская область	Atyrau Region		
+KZ	KZ-27	215441	Батыс Қазақстан облысы	Западно-Казахстанская область	West Kazakhstan Region		
+KZ	KZ-31	215722	Жамбыл облысы	Жамбылская область	Jambyl Region		
+KZ	KZ-33	14312169	Жетісу облысы	Жетысуская область	Jetisu Region		
+KZ	KZ-35	215776	Қарағанды облысы	Карагандинская область	Karaganda Region		
+KZ	KZ-39	1288730	Қостанай облысы	Костанайская область	Kostanay Region		
+KZ	KZ-43	215727	Қызылорда облысы	Кызылординская область	Kyzylorda Region		
+KZ	KZ-47	215686	Маңғыстау облысы	Мангистауская область	Mangystau Region		
+KZ	KZ-55	215772	Павлодар облысы	Павлодарская область	Pavlodar Region		
+KZ	KZ-59	215760	Солтүстік Қазақстан облысы	Северо-Казахстанская область	North Kazakhstan Region		
+KZ	KZ-61	215739	Түркістан облысы	Туркестанская область	Turkistan Region		
+KZ	KZ-62	14312737	Ұлытау облысы	Улутауская область	Ulytau Region		
+KZ	KZ-63	215699	Шығыс Қазақстан облысы	Восточно-Казахстанская область	East Kazakhstan Region		
+KZ	KZ-71	3087155	Астана	Астана	Astana		
+KZ	KZ-75	2465058	Алматы	Алматы	Almaty		
+KZ	KZ-79	3389772	Шымкент	Шымкент	Shymkent		
+LA	LAO		Лаос	Лаос	Laos		
+LA	LA-AT	5831653		Аттапы	Attapeu		
+LA	LA-BK	5831654		Бокэу	Bokeo Province		
+LA	LA-BL	5831655		Боликхамсай	Bolikhamsai		
+LA	LA-CH	5831656		Тямпасак	Champasak Province		
+LA	LA-HO	5831657		Хуапхан	Houaphanh		
+LA	LA-KH	5831658		Кхаммуан	Khammouane		
+LA	LA-LM	5831659		Луангнамтха	Luang Namtha		
+LA	LA-LP	5831660		Луангпхабанг	Luang Prabang		
+LA	LA-OU	5831661		Удомсай	Oudomxay		
+LA	LA-PH	5831662		Пхонгсали	Phongsaly		
+LA	LA-SL	5831664		Сараван	Salavan Province		LAO.11_1
+LA	LA-SV	5831665		Саваннакхет	Savannakhet Province		LAO.12_1
+LA	LA-VI	5831667		Вьентьян	Vientiane Province		
+LA	LA-VT	5831666		Вьентьян	Vientiane Prefecture		
+LA	LA-XA	5831663		Сайнябули	Sainyabuli Province		
+LA	LA-XE	5831669		Секонг	Sekong Province		
+LA	LA-XI	5831670		Сиангкхуанг	Xiangkhouang Province		
+LA	LA-XS	5831668		Сайсомбун	Xaisomboun Province		
+LB	LBN		Ливан	Ливан	Lebanon		
+LB	LB-AK	7231014		Аккар	Akkar Governorate		
+LB	LB-AS	318161		Северный Ливан	North Governorate		
+LB	LB-BA	316552		провинция Бейрут	Beirut Governorate		
+LB	LB-BH	7231015		Баальбек — Эль-Хирмиль	Baalbek-Hermel Governorate		
+LB	LB-BI	318174		провинция Бекаа	Beqaa Governorate		
+LB	LB-JA	318236		провинция Южный Ливан	South Governorate		
+LB	LB-JL	318194		провинция Горный Ливан	Mount Lebanon Governorate		
+LB	LB-NA	318309		провинция Эн-Набатия	Nabatieh Governorate		
+LB	LB-r12903506	12903506		Кесерван — Джебейль	Keserwan-Jbeil Governorate		
+LC	LCA		Сент-Люсия	Сент-Люсия	St. Lucia		
+LC	LC-01	9304002			Anse La Raye		
+LC	LC-02	9304003		Кастри	Castries		
+LC	LC-03	9303814			Choiseul		
+LC	LC-05	9304004			Dennery		
+LC	LC-06	9304005			Gros Islet		
+LC	LC-07	9303813			Laborie		
+LC	LC-08	9302977			Micoud		
+LC	LC-10	9303838			Soufrière		
+LC	LC-11	9303796			Vieux Fort		
+LC	LC-12	9333382			Canaries		
+LI	LIE		Лихтенштейн	Лихтенштейн	Liechtenstein		
+LI	LI-01	1155953			Balzers		
+LI	LI-02	1155949			Eschen		
+LI	LI-03	1155947			Gamprin		
+LI	LI-04	1155951			Mauren		
+LI	LI-05	1155954			Planken		
+LI	LI-06	1155950			Ruggell		
+LI	LI-07	1155952			Schaan		
+LI	LI-08	1155946			Schellenberg		
+LI	LI-09	1155945			Triesen		
+LI	LI-10	1155948			Triesenberg		
+LI	LI-11	1155956			Vaduz		
+LK	LKA		Шри-Ланка	Шри-Ланка	Sri Lanka		
+LK	LK-1	4630841		Западная провинция	Western Province		LKA.108_1
+LK	LK-2	4630835		Центральная провинция	Central Province		LKA.100_1
+LK	LK-3	4630839		Южная провинция	Southern Province		LKA.106_1
+LK	LK-4	3237344		Северная провинция	Northern Province		LKA.104_1
+LK	LK-5	4630810		Восточная провинция	Eastern Province		LKA.101_1
+LK	LK-6	4630837		Северо-Западная провинция	North Western Province		LKA.103_1
+LK	LK-7	4630836		Северо-Центральная провинция	North Central Province		LKA.102_1
+LK	LK-8	4630840		провинция Ува	Uva Province		LKA.107_1
+LK	LK-9	4630838		провинция Сабарагамува	Sabaragamuwa Province		LKA.105_1
+LR	LBR		Либерия	Либерия	Liberia		
+LR	LR-BG	3320949		Бонг	Bong County		
+LR	LR-BM	3320948		Боми	Bomi County		
+LR	LR-CM	3320952		Гранд-Кейп-Маунт	Grand Cape Mount County		
+LR	LR-GB	3320951		Гранд-Басса	Grand Bassa County		
+LR	LR-GG	3315297		Гранд-Джиде	Grand Gedeh County		
+LR	LR-GK	3315170		Гранд-Кру	Grand Kru County		
+LR	LR-GP	3320950		Гбарполу	Gbarpolu County		
+LR	LR-LO	3320953		Лофа	Lofa County		
+LR	LR-MG	3320954		Маргиби	Margibi County		
+LR	LR-MO	3320955		Монтсеррадо	Montserrado County		
+LR	LR-MY	3315051		Мэриленд	Maryland County		
+LR	LR-NI	3320773		Нимба	Nimba County		
+LR	LR-RG	3315298		Ривер-Ги	River Gee County		
+LR	LR-RI	3315299		Ривер-Сесс	Rivercess County		
+LR	LR-SI	3315211		Сино	Sinoe County		
+LS	LSO		Лесото	Лесото	Lesotho		
+LS	LS-A	1252921		Масеру	Maseru District		
+LS	LS-B	1252922		Бутха-Бутхе	Butha-Buthe District		
+LS	LS-C	1252929		Лерибе	Leribe District		
+LS	LS-D	1252926		Берья	Berea District		
+LS	LS-E	1252924		Мафетенг	Mafeteng District		
+LS	LS-F	1252923		Мохалес-Хук	Mohale's Hoek District		
+LS	LS-G	1252925		Цгутхинг	Quthing District		
+LS	LS-H	1252928		Цгачас-Нек	Qacha's Nek District		
+LS	LS-J	1252920		Мокхотлонг	Mokhotlong District		
+LS	LS-K	1252927		Тхаба-Цека	Thaba-Tseka District		
+LT	LTU		Литва	Литва	Lithuania		
+LT	LT-AL	1076930		Алитусский уезд	Alytus County		LTU.1_1
+LT	LT-KL	1189583		Клайпедский уезд	Klaipėda County		LTU.3_1
+LT	LT-KU	1069509		Каунасский уезд	Kaunas County		LTU.2_1
+LT	LT-MR	974211		Мариямпольский уезд	Marijampolė County		LTU.4_1
+LT	LT-PN	1028503		Паневежский уезд	Panevėžys County		LTU.5_1
+LT	LT-SA	1256237		Шяуляйский уезд	Šiauliai County		LTU.6_1
+LT	LT-TA	1307305		Таурагский уезд	Tauragė County		LTU.7_1
+LT	LT-TE	1211025		Тельшяйский уезд	Telšiai County		LTU.8_1
+LT	LT-UT	966958		Утенский уезд	Utena County		LTU.9_1
+LT	LT-VL	977317		Вильнюсский уезд	Vilnius County		LTU.10_1
+LU	LUX		Люксембург	Люксембург	Luxembourg		
+LU	LU-CA	407813		кантон Капеллен	Canton Capellen		
+LU	LU-CL	1115796		кантон Клерво	Canton Clervaux		
+LU	LU-DI	1113683			Canton Diekirch		
+LU	LU-EC	407792			Canton Echternach		
+LU	LU-ES	1113898		кантон Эш-сюр-Альзетт	Canton Esch-sur-Alzette		
+LU	LU-GR	407796			Canton Grevenmacher		
+LU	LU-LU	407824			Canton Luxembourg	LU00	
+LU	LU-ME	407810			Canton Mersch		
+LU	LU-RD	660245		кантон Реданж	Canton Redange		
+LU	LU-RM	407799		кантон Ремих	Canton Remich		
+LU	LU-VD	1342842			Canton Vianden		
+LU	LU-WI	1115797		кантон Вильц	Canton Wiltz		
+LV	LVA		Латвия	Латвия	Latvia		
+LV	LV-002	13047869			Aizkraukle Municipality		
+LV	LV-007	1797378		Алуксненский край	Alūksne Municipality		
+LV	LV-011	13047861		Адажский	Ādaži Municipality		
+LV	LV-015	13047873			Balvi Municipality		
+LV	LV-016	13047877			Bauska Municipality		
+LV	LV-022	13047857			Cēsis Municipality		
+LV	LV-026	13047879			Dobele Municipality		
+LV	LV-033	1797394		Гулбенский край	Gulbene Municipality		
+LV	LV-041	13047878			Jelgava Municipality		
+LV	LV-042	13047868			Jēkabpils Municipality		
+LV	LV-047	13047973			Krāslava Municipality		
+LV	LV-050	13047883			Kuldīga Municipality		
+LV	LV-052	13047946			Ķekava Municipality		
+LV	LV-054	13047876			Limbaži Municipality		
+LV	LV-056	13047865			Līvāni Municipality		
+LV	LV-058	13047872			Ludza Municipality		
+LV	LV-059	13047863			Madona Municipality		
+LV	LV-062	13047859			Mārupe Municipality		
+LV	LV-067	13047866			Ogre Municipality		
+LV	LV-068	13047948			Olaine Municipality		
+LV	LV-073	13047972			Preiļi Municipality		
+LV	LV-077	13047871			Rēzekne Municipality		
+LV	LV-080	13047860			Ropaži Municipality		
+LV	LV-087	13047947			Salaspils Municipality		
+LV	LV-088	13047880			Saldus Municipality		
+LV	LV-089	13047862			Saulkrasti Municipality		
+LV	LV-091	13047858			Sigulda Municipality		
+LV	LV-094	13047874			Smiltene Municipality		
+LV	LV-097	13047882			Talsi Municipality		
+LV	LV-099	13047881			Tukums Municipality		
+LV	LV-101	1797392		Валкский край	Valka Municipality		
+LV	LV-106	13047867			Ventspils Municipality		
+LV	LV-111	13047870			Augšdaugava Municipality		
+LV	LV-112	13047884			South Kurzeme Municipality		
+LV	LV-113	13047875			Valmiera Municipality		
+LV	LV-DGV	13048683			Daugavpils		
+LV	LV-JEL	13048684			Jelgava		
+LV	LV-JUR	13048687		Юрмала	Jūrmala		
+LV	LV-LPX	13048685			Liepāja		
+LV	LV-REZ	13048682			Rēzekne		
+LV	LV-RIX	13048688	Рига	Рига	Riga		
+LV	LV-VEN	13048686		Вентспилс	Ventspils		
+LY	LBY		Ливия	Ливия	Libya		
+LY	LY-BA	2060170		Бенгази	Benghazi		
+LY	LY-BU	2060171		Эль-Бутнан	Butnan		
+LY	LY-DR	2060172		Дерна	Derna		
+LY	LY-GT	2060173		Гат	Ghat		
+LY	LY-JA	2060174		Эль-Джебал-Эль-Ахдар	Jabal al Akhdar		
+LY	LY-JG	2060175	Нафуса таулары	Горы Нафуса	Nafusa Mountains		
+LY	LY-JI	2060176		Эль-Джифара	Jafara		
+LY	LY-JU	2060177		Эль-Джуфра	District of Al-Jufra		
+LY	LY-KF	2060178		Эль-Куфра	Kufra		
+LY	LY-MB	3795005		Эль-Маргаб	Murqub		
+LY	LY-MI	2060180		Бани Валид	Bani Walid		
+LY	LY-MJ	2060179		Эль-Мардж	Marj		
+LY	LY-MQ	2060181		Марзук	Murzuq		
+LY	LY-NL	2060182		Налут	Nalut		
+LY	LY-NQ	2060183		Эн-Нугат-эль-Хумс	Nuqat al Khams		
+LY	LY-SB	2060184		Сабха	Sabha		
+LY	LY-SR	2060185		Сирт	Sirte		
+LY	LY-SU	15327824		Муниципалитет Сурман	Baladiyah Surman		
+LY	LY-TB	2060186		Тарабулус	Tripoli		
+LY	LY-WA	2060169		Эль-Вахат	Al Wahat		
+LY	LY-WD	2060187		Вади-эль-Хаят	Wadi al Hayaa		
+LY	LY-WS	2060188		Вади-эш-Шати	Wadi al Shatii		
+LY	LY-ZA	2060189			Az Zawiya District		
+MA	MAR		Марокко	Марокко	Morocco		
+MA	MA-01	1592819		Танжер — Тетуан — Эль-Хосейма	Tangier-Tetouan-Al Hoceima		
+MA	MA-02	1719443		Восточная область	Oriental		
+MA	MA-03	4730909		Фес — Мекнес	Fez-Meknes		
+MA	MA-04	4730737		Рабат — Сале — Кенитра	Rabat-Salé-Kénitra		
+MA	MA-05	4734547		Бени-Меллаль — Хенифра	Béni Mellal-Khénifra		
+MA	MA-06	2424085		Касабланка — Сеттат	Casablanca-Settat		
+MA	MA-07	2424086		Марракеш — Сафи	Marrakech-Safi		
+MA	MA-08	2424034		Драа — Тафилалет	Drâa-Tafilalet		
+MA	MA-09	2424036		Сус — Масса	Souss-Massa		
+MA	MA-10	2424040		Гулимин — Уэд-Нун	Guelmim-Oued Noun		
+MA	MA-11	2424260		Эль-Аюн — Сегиет-эль-Хамра	Laâyoune-Sakia El Hamra		
+MA	MA-12	3406823		Дахла — Уэд-эд-Дахаб	Dakhla-Oued Ed-Dahab		
+MD	MDA		Молдова	Молдова	Moldova		
+MD	MD-AN	1692078		Новоаненский район	Anenii Noi District		
+MD	MD-BA	58983		Муниципий Бэлць	Bălți Municipality		
+MD	MD-BD	9581354		Муниципий Бендеры	Bender Municipality		
+MD	MD-BR	59002		Бричанский район	Briceni District		
+MD	MD-BS	1104136		Бессарабский район	Basarabeasca District		
+MD	MD-CA	1699034		Кагульский район	Cahul District		
+MD	MD-CL	58988		Каларашский район	Călărași District		
+MD	MD-CM	1211126		Чимишлийский район	Cimișlia District		
+MD	MD-CR	1692126		Криулянский район	Criuleni District		
+MD	MD-CS	65343		Каушанский район	Căușeni District		
+MD	MD-CT	1699022		Кантемирский район	Cantemir District		
+MD	MD-CU	1691801		муниципий Кишинэу	Chișinău Municipality		
+MD	MD-DO	59007		Дондюшанский район	Dondușeni District		
+MD	MD-DR	1693907		Дрокиевский район	Drochia District		
+MD	MD-DU	1692123		Дубоссарский район	Dubăsari District		
+MD	MD-ED	59000		Единецкий район	Edineț District		
+MD	MD-FA	58984		Фалештский район	Fălești District		
+MD	MD-FL	1693560		Флорештский район	Florești District		
+MD	MD-GA	1699032	Гәгәузия	Гагаузия	Gagauzia		
+MD	MD-GL	1693874		Глодянский район	Glodeni District		
+MD	MD-HI	58991		Хынчештский район	Hîncești District		
+MD	MD-IA	1691800		Яловенский район	Ialoveni District		
+MD	MD-LE	1699023		Леовский район	Leova District		
+MD	MD-NI	58990		Ниспоренский район	Nisporeni District		
+MD	MD-OC	59005		Окницкий район	Ocnița District		
+MD	MD-OR	1692172		Оргеевский район	Orhei District		
+MD	MD-RE	1435790		Резинский район	Rezina District		
+MD	MD-RI	1693908		Рышканский район	Rîșcani District		
+MD	MD-SD	1693561		Шолданештский район	Șoldănești District		
+MD	MD-SI	58996		Сынжерейский район	Sîngerei District		
+MD	MD-SN	2607033		Административно-территориальные единицы левобережья Днестра	Administrative-territorial units of the left bank of Nistru		
+MD	MD-SO	1693523		Сорокский район	Soroca District		
+MD	MD-ST	85827		Страшенский район	Strășeni District		
+MD	MD-SV	65344		Штефан-Водский район	Ștefan Vodă District		
+MD	MD-TA	1699033		Тараклийский район	Taraclia District		
+MD	MD-TE	58993		Теленештский район	Telenești District		
+MD	MD-UN	58985		Унгенский район	Ungheni District		
+ME	MNE		Черногория	Черногория	Montenegro		
+ME	ME-01	2319358		Община Андриевица	Andrijevica Municipality		
+ME	ME-02	2319526		Община Бар	Bar Municipality		
+ME	ME-03	2319359		Община Беране	Berane Municipality		
+ME	ME-04	2319527		Община Биело-Поле	Bijelo Polje Municipality		
+ME	ME-05	2319528		Община Будва	Budva Municipality		
+ME	ME-06	2319529		Община Цетине	Old Royal Capital Cetinje		
+ME	ME-07	2319530		Община Даниловград	Danilovgrad Municipality		
+ME	ME-08	2187901		Община Херцег-Нови	Herceg Novi Municipality		
+ME	ME-09	2319531		Община Колашин	Kolašin Municipality		
+ME	ME-10	2319532		Община Котор	Kotor Municipality		
+ME	ME-11	2319533		Община Мойковац	Mojkovac Municipality		
+ME	ME-12	2319534		Община Никшич	Nikšić Municipality		
+ME	ME-13	2317882		Община Плав	Plav Municipality		
+ME	ME-14	2319535		Община Плевля	Pljevlja Municipality		
+ME	ME-15	2319536		Община Плужине	Plužine Municipality		
+ME	ME-16	2319360		Община Подгорица	Podgorica Capital City		
+ME	ME-17	2317936		Община Рожае	Rožaje Municipality		
+ME	ME-18	2319539		Община Шавник	Šavnik Municipality		
+ME	ME-19	2319537		Община Тиват	Tivat Municipality		
+ME	ME-20	2319538		Община Ульцинь	Ulcinj Municipality		
+ME	ME-21	2319540		Община Жабляк	Žabljak Municipality		
+ME	ME-22	7460668		Община Гусине	Gusinje Municipality		
+ME	ME-23	7463938		Община Петница	Petnjica Municipality		
+ME	ME-24	10141812		Община Тузи	Tuzi Municipality		
+ME	ME-25	10147976		Община Зета	Zeta Municipality		
+MG	MDG		Мадагаскар	Мадагаскар	Madagascar		
+MG	MG-r17304873	17304873			Fitovinany		
+MG	MG-r18135279	18135279			Ambatosoa		
+MG	MG-r3203755	3203755			Diana Region		
+MG	MG-r3203756	3203756			Sava		
+MG	MG-r3204230	3204230		Аналандзируфу	Analanjirofo		
+MG	MG-r3204231	3204231			Amoron'i Mania		
+MG	MG-r3204232	3204232		Ихурумбе	Ihorombe		
+MG	MG-r3204233	3204233			Melaky		
+MG	MG-r3204234	3204234			Menabe		
+MG	MG-r3204236	3204236			Vakinankaratra		
+MG	MG-r3204237	3204237			Atsinanana		
+MG	MG-r3204238	3204238			Alaotra-Mangoro		
+MG	MG-r3247287	3247287			Sofia Region		
+MG	MG-r5559852	5559852			Anosy		
+MG	MG-r6951070	6951070			Boeny		
+MG	MG-r6951071	6951071			Betsiboka		
+MG	MG-r6951165	6951165			Analamanga		
+MG	MG-r6951166	6951166			Bongolava		
+MG	MG-r6951167	6951167			Itasy Region		
+MG	MG-r6951222	6951222			Atsimo-Andrefana		
+MG	MG-r6951223	6951223			Androy		
+MG	MG-r6951283	6951283			Atsimo-Atsinanana		
+MG	MG-r6951284	6951284			Haute Matsiatra		
+MG	MG-r6951285	6951285			Vatovavy		
+MH	MHL		Маршалл аралдары	Маршалловы о-ва	Marshall Islands		
+MH	MH-ALK	3825897			Ailuk		
+MH	MH-ALL	3825898		Аилинглапалап	Ailinglaplap		
+MH	MH-ARN	3825899			Arno		
+MH	MH-AUR	3825900			Aur		
+MH	MH-EBO	3825901			Ebon		
+MH	MH-ENI	3825996			Enewetak		
+MH	MH-JAB	3825979			Jabat		
+MH	MH-JAL	3825980		Джалуит	Jaluit		
+MH	MH-KIL	3825982			Kili		
+MH	MH-KWA	3825981			Kwajalein		
+MH	MH-LAE	3825983			Lae		
+MH	MH-LIB	3825978			Lib		
+MH	MH-LIK	3825984			Likiep		
+MH	MH-MAJ	3825987			Majuro		
+MH	MH-MAL	3825988			Maloelap		
+MH	MH-MEJ	3825986			Mejit		
+MH	MH-MIL	3825985			Mili		
+MH	MH-NMK	3825989		Наморик	Namdrik		
+MH	MH-NMU	3825990			Namu		
+MH	MH-RON	3825991			Rongelap		
+MH	MH-UJA	3825992			Ujae		
+MH	MH-UTI	3825993			Utirik		
+MH	MH-WTH	3825995		Вото	Wotho		
+MH	MH-WTJ	3825994			Wotje		
+MK	MKD		Солтүстік Македония	Северная Македония	North Macedonia		
+MK	MK-101	2575609			Municipality of Veles		
+MK	MK-102	2575972			Municipality of Gradsko		
+MK	MK-103	2577810			Municipality of Demir Kapija		
+MK	MK-104	2577610			Municipality of Kavadarci		
+MK	MK-105	2572593			Municipality of Lozovo		
+MK	MK-106	2577657			Municipality of Negotino		
+MK	MK-107	2577488			Municipality of Rosoman		
+MK	MK-108	2572599			Municipality of Sveti Nikole		
+MK	MK-109	2576148			Municipality of Chashka		
+MK	MK-201	2583831		община Берово	Municipality of Berovo		
+MK	MK-202	2583460			Municipality of Vinica		
+MK	MK-203	2583474		община Делчево	Municipality of Delchevo		
+MK	MK-204	2581655			Municipality of Zrnovci		
+MK	MK-205	2580986			Municipality of Karbinci		
+MK	MK-206	2454874			Municipality of Kochani		
+MK	MK-207	2583425		община Македонска-Каменица	Municipality of Makedonska Kamenica		
+MK	MK-208	2583788		община Пехчево	Municipality of Pehchevo		
+MK	MK-209	2582634			Municipality of Probishtip		
+MK	MK-210	2581719			Municipality of Cheshinovo-Obleshevo		
+MK	MK-211	2580154			Municipality of Shtip		
+MK	MK-301	2603187		община Вевчани	Municipality of Vevchani		
+MK	MK-303	2605591		община Дебар	Municipality of Debar		
+MK	MK-304	2603059			Municipality of Debarca		
+MK	MK-307	2606600			Municipality of Kichevo		
+MK	MK-308	2608091			Municipality of Makedonski Brod		
+MK	MK-310	2601514		община Охрид	Municipality of Ohrid		
+MK	MK-311	2608063			Municipality of Plasnica		
+MK	MK-312	2603188		община Струга	Municipality of Struga		
+MK	MK-313	2605589		община Центар Жупа	Municipality of Centar Zhupa		
+MK	MK-401	2591418			Municipality of Bogdanci		
+MK	MK-402	2589323			Municipality of Bosilovo		
+MK	MK-403	2590953			Municipality of Valandovo		
+MK	MK-404	2589047			Municipality of Vasilevo		
+MK	MK-405	2591417			Municipality of Gevgelija		
+MK	MK-406	2591259			Municipality of Dojran		
+MK	MK-407	2589262			Municipality of Konche		
+MK	MK-408	2589373		община Ново-Село	Municipality of Novo Selo		
+MK	MK-409	2588938			Municipality of Radovish		
+MK	MK-410	2591087			Municipality of Strumica		
+MK	MK-501	2598354			Municipality of Bitola		
+MK	MK-502	2598353			Municipality of Demir Hisar/Murgashevo		
+MK	MK-503	2592899			Municipality of Dolneni		
+MK	MK-504	2596009			Municipality of Krivogashtani		
+MK	MK-505	2596098			Municipality of Krushevo		
+MK	MK-506	2596099			Municipality of Mogila		
+MK	MK-507	2598190			Municipality of Novaci		
+MK	MK-508	2593112			Municipality of Prilep		
+MK	MK-509	2598355		община Ресен	Municipality of Resen		
+MK	MK-601	2615507			Municipality of Bogovinje		
+MK	MK-602	2615505			Municipality of Brvenica		
+MK	MK-603	2615539			Municipality of Vrapchishte		
+MK	MK-604	2615530		община Гостивар	Municipality of Gostivar		
+MK	MK-605	2615107			Municipality of Zhelino		
+MK	MK-606	2608570			Municipality of Jegunovce		
+MK	MK-607	2615675		община Маврово и Ростуша	Municipality of Mavrovo and Rostusha		
+MK	MK-608	2615128			Municipality of Tearce		
+MK	MK-609	2615182			Municipality of Tetovo		
+MK	MK-701	2587448			Municipality of Kratovo		
+MK	MK-702	2587615		община Крива-Паланка	Municipality of Kriva Palanka		
+MK	MK-703	2585982			Municipality of Kumanovo		
+MK	MK-704	2585376			Municipality of Lipkovo		
+MK	MK-705	2587610			Municipality of Rankovce		
+MK	MK-706	2586114			Municipality of Staro Nagorichane		
+MK	MK-801	2432325			Municipality of Aerodrom		
+MK	MK-802	2460855			Municipality of Arachinovo		
+MK	MK-803	2433475			Municipality of Butel		
+MK	MK-804	2433366			Municipality of Gazi Baba		
+MK	MK-805	2440352			Municipality of Gjorche Petrov		
+MK	MK-806	2460678			Municipality of Zelenikovo		
+MK	MK-807	2460762			Municipality of Ilinden		
+MK	MK-808	2440380			Municipality of Karposh		
+MK	MK-809	2432321			Municipality of Kisela Voda		
+MK	MK-810	2460743			Municipality of Petrovec		
+MK	MK-811	2440308			Municipality of Saraj		
+MK	MK-812	2460481			Municipality of Sopishte		
+MK	MK-813	2460539			Municipality of Studenichani		
+MK	MK-814	2439777			Municipality of Centar		
+MK	MK-815	2433521			Municipality of Chair		
+MK	MK-816	2460854			Municipality of Chucher-Sandevo		
+MK	MK-817	2433628			Municipality of Shuto Orizari		
+ML	MLI		Мали	Мали	Mali		
+ML	ML-1	2096896		Каес	Kayes		
+ML	ML-10	12558577			Taoudénit Region		
+ML	ML-11	21400702			Nioro Region		
+ML	ML-12	21400711			Kita Region		
+ML	ML-13	21400718			Dioïla Region		
+ML	ML-14	21400703			Nara Region		
+ML	ML-15	21400733			Bougouni Region		
+ML	ML-16	21400732			Koutiala Region		
+ML	ML-17	21400734			San Region		
+ML	ML-18	21400752			Douentza Region		
+ML	ML-19	21400751			Bandiagara Region		
+ML	ML-2	2096898		Куликоро	Koulikoro		
+ML	ML-3	2096900		Сикасо	Sikasso Region		
+ML	ML-4	2096901		Сегу	Ségou Region		
+ML	ML-5	2096899		Мопти	Mopti		
+ML	ML-6	2096902		Тимбукту	Timbuktu		
+ML	ML-7	2096895		Гао	Gao		
+ML	ML-8	2096897		Кидаль	Kidal		
+ML	ML-9	3079153		Менака	Ménaka		
+ML	ML-BKO	2105525	Бамако	Бамако	Bamako		
+MM	MMR		Мьянма (Бирма)	Мьянма (Бирма)	Myanmar (Burma)		
+MM	MM-01	5996484		Сикайн	Sagaing Region		
+MM	MM-02	5996474		Пегу	Bago Region		
+MM	MM-03	5996479			Magway		
+MM	MM-04	5996480		Мандалай	Mandalay		
+MM	MM-05	5996486		Танинтайи	Tanintharyi Region		
+MM	MM-06	5996487			Yangon		
+MM	MM-07	5996473			Ayeyarwady		
+MM	MM-11	5996476		Качин	Kachin State		
+MM	MM-12	5996477		Кая	Kayah State		
+MM	MM-13	5996478		Карен	Kayin State		
+MM	MM-14	5996475		Чин	Chin		
+MM	MM-15	5996481		Мон	Mon State		
+MM	MM-16	5996483		Ракхайн	Rakhine		
+MM	MM-17	5996485		Шан	Shan State		
+MM	MM-18	5996482			Naypyitaw Union Territory		
+MN	MNG		Моңғолия	Монголия	Mongolia		
+MN	MN-035	270092		Орхон	Orkhon		MNG.16_1
+MN	MN-037	270091		Дархан-Уул	Darkhan-Uul		MNG.5_1
+MN	MN-039	269885		Хэнтий	Khentii		MNG.12_1
+MN	MN-041	270072		Хувсгел	Hovsgel		MNG.14_1
+MN	MN-043	270055	Ховд аймағы	Ховд	Khovd		MNG.13_1
+MN	MN-046	270059	Увс аймағы	Увс	Uvs		MNG.22_1
+MN	MN-047	3382267		Туве	Töv		MNG.20_1
+MN	MN-049	270089		Сэлэнгэ	Selenge		MNG.18_1
+MN	MN-051	269874		Сухэ-Батор	Sükhbaatar		MNG.19_1
+MN	MN-053	270051		Умнеговь	Ömnögovi		MNG.15_1
+MN	MN-055	270074		Уверхангай	Övörkhangai		MNG.17_1
+MN	MN-057	4074177	Завхан аймағы	Завхан	Zavkhan		MNG.9_1
+MN	MN-059	270094		Дундговь	Dundgovi		MNG.8_1
+MN	MN-061	269886		Дорнод	Dornod		MNG.6_1
+MN	MN-063	270050		Дорноговь	Dornogovi		MNG.7_1
+MN	MN-064	270095		Говь-Сумбэр	Govisumber		MNG.11_1
+MN	MN-065	270054	Говь Алтай аймағы	Говь-Алтай	Govi-Altai		MNG.10_1
+MN	MN-067	270073		Булган	Bulgan		MNG.4_1
+MN	MN-069	270052		Баянхонгор	Bayankhongor		MNG.3_1
+MN	MN-071	3382266	Баян-Өлгей	Баян-Улгий	Bayan-Ölgii		MNG.2_1
+MN	MN-073	270075		Архангай	Arkhangai		MNG.1_1
+MN	MN-1	270090	Ұланбатыр	Улан-Батор	Ulaanbaatar		MNG.21_1
+MR	MRT		Мавритания	Мавритания	Mauritania		
+MR	MR-01	3394987		Ход-эш-Шарки	Hodh Ech Chargui		
+MR	MR-02	3395036		Ход-эль-Гарби	Hodh El Gharbi		
+MR	MR-03	3395241		Ассаба	Assaba		
+MR	MR-04	3395243		Горголь	Gorgol		
+MR	MR-05	3395242		Бракна	Brakna		
+MR	MR-06	3395245		Трарза	Trarza		
+MR	MR-07	3394986		Адрар	Adrar		
+MR	MR-08	3395035		Дахлет-Нуадибу	Dakhlet Nouadhibou		
+MR	MR-09	3394988		Тагант	Tagant		
+MR	MR-10	3395244		Кудимага	Guidimaka		
+MR	MR-11	3394989		Тирис-Земмур	Tiris Zemmour		
+MR	MR-12	3395037		Иншири	Inchiri		
+MR	MR-13	16510636			Nouakchott-Ouest Region		
+MR	MR-14	3395130			Nouakchott-Nord Region		
+MR	MR-15	16510635			Nouakchott-Sud Region		
+MT	MLT		Мальта	Мальта	Malta		
+MT	MT-01	7510551			Attard		
+MT	MT-02	7510550			Balzan		
+MT	MT-03	6172198			Birgu		
+MT	MT-04	7510585			Birkirkara		
+MT	MT-05	7510570			Birżebbuġa		
+MT	MT-06	7510576			Cospicua		
+MT	MT-07	7510566			Dingli		
+MT	MT-08	7510560			Fgura		
+MT	MT-09	7510581			Floriana		
+MT	MT-10	7508578			Fontana		
+MT	MT-11	7510557			Gudja		
+MT	MT-12	7510588			Gżira		
+MT	MT-13	6311965			Għajnsielem		
+MT	MT-14	7508581			Għarb		
+MT	MT-15	7510592			Għargħur		
+MT	MT-16	7508582			Għasri		
+MT	MT-17	7510562			Għaxaq		
+MT	MT-18	7510547			Ħamrun		
+MT	MT-19	7510586			Iklin		
+MT	MT-20	7510578			Senglea		
+MT	MT-21	7510575			Kalkara		
+MT	MT-22	7508579			Kerċem		
+MT	MT-23	7510554			Kirkop		
+MT	MT-24	7510593			Lija		
+MT	MT-25	7510563			Luqa		
+MT	MT-26	7510579			Marsa		
+MT	MT-27	7510572			Marsaskala		
+MT	MT-28	7510571			Marsaxlokk		
+MT	MT-29	7510549			Mdina		
+MT	MT-30	6181422		Меллиха	Mellieħa		
+MT	MT-31	6172218		Мджарр	Mġarr		
+MT	MT-32	7510594			Mosta		
+MT	MT-33	7510555			Mqabba		
+MT	MT-34	7510584			Msida		
+MT	MT-35	7510564			Mtarfa		
+MT	MT-36	7508589			Munxar		
+MT	MT-37	7508587			Nadur		
+MT	MT-38	7510595			Naxxar		
+MT	MT-39	7510577			Paola		
+MT	MT-40	7510590			Pembroke		
+MT	MT-41	7510582			Pietà		
+MT	MT-42	7508586			Qala		
+MT	MT-43	7510556		Корми	Qormi		
+MT	MT-44	7510568			Qrendi		
+MT	MT-45	7508583			Rabat (Victoria)		
+MT	MT-46	7510565			Rabat		
+MT	MT-47	7510553			Safi		
+MT	MT-48	7510589			Saint Julian's		
+MT	MT-49	7510587			San Ġwann		
+MT	MT-50	7508580		Сан Лоренц	Saint Laurence		
+MT	MT-51	7510596		Сент-Полс-Бэй	Saint Paul's Bay		
+MT	MT-52	7508590			Sannat		
+MT	MT-53	7510558			Santa Luċija		
+MT	MT-54	7510548			Santa Venera		
+MT	MT-55	7510567			Siġġiewi		
+MT	MT-56	6172199		Слима	Sliema		
+MT	MT-57	7510591		Свийи	Swieqi		
+MT	MT-58	7510583			Ta' Xbiex		
+MT	MT-59	7510559			Tarxien		
+MT	MT-60	7510580	Валлетта	Валлетта	Valletta		
+MT	MT-61	7508585			Xagħra		
+MT	MT-62	7508588			Xewkija		
+MT	MT-63	7510574			Xgħajra		
+MT	MT-64	7510573			Żabbar		
+MT	MT-65	7508584			Żebbuġ		
+MT	MT-66	7510552			Żebbuġ		
+MT	MT-67	7510561			Żejtun		
+MT	MT-68	7510569			Żurrieq		
+MU	MUS		Маврикий	Маврикий	Mauritius		
+MU	MU-BL	3488093			Black River		
+MU	MU-FL	3488094		Флак	Flacq		
+MU	MU-GP	3488095		Гран-Порт	Grand Port		
+MU	MU-MO	3488096		Мока	Moka		
+MU	MU-PA	3488097			Pamplemousses		
+MU	MU-PL	3488099		Порт-Луи	Port Louis		
+MU	MU-PW	3488098		Плен-Вилем	Plaines Wilhems		
+MU	MU-RR	18509858		Ривьер-дю-Рампар	Rivière du Rempart District		
+MU	MU-SA	3488101		Саван	Savanne		
+MV	MDV		Мальдив аралдары	Мальдивы	Maldives		
+MV	MV-00	6599352		Алиф Дхаал	South Ari Atoll		
+MV	MV-01	6599413		Адду	Addu Atoll		
+MV	MV-02	6599351		Северный Ари	North Ari Atoll		
+MV	MV-03	6599328		Лхавийани	Faadhippolhu		
+MV	MV-04	6600315		Вааву	Felidhu Atoll		
+MV	MV-05	6599390		Лааму	Hadhdhunmathi		
+MV	MV-07	6599296		Хаа-Алиф	North Thiladhunmathi		
+MV	MV-08	6599381		Тхаа	Kolhumadulu		
+MV	MV-12	6599365		Меему	Mulaku Atoll		
+MV	MV-13	6599331		Раа	North Maalhosmadulu		
+MV	MV-14	6599372		Фаафу	North Nilandhe Atoll		
+MV	MV-17	6599371		Дхаалу	South Nilandhe Atoll		
+MV	MV-20	6599335		Баа	South Maalhosmadulu		
+MV	MV-23	6599297		Хаа-Дхаалу	South Thiladhunmathi		
+MV	MV-24	6599324		Шавийани	North Miladhunmadulu		
+MV	MV-25	6599323		Нууну	South Miladhunmadulu		
+MV	MV-26	6599423		Каафу	Malé Atoll		
+MV	MV-27	6599410		Гаафу-Алиф	North Huvadhu Atoll		
+MV	MV-28	6599411		Гаафу-Дхаалу	South Huvadhu Atoll		
+MV	MV-29	6599412		Гнавийяни	Fuvahmulah		
+MV	MV-MLE	6599336		Мале	Malé		
+MW	MWI		Малави	Малави	Malawi		
+MW	MW-BA	7345873		Балака	Balaka		
+MW	MW-BL	7347100		Блантайр	Blantyre		
+MW	MW-CK	7347768		Чиквава	Chikwawa		
+MW	MW-CR	7347099		Чирадзулу	Chiradzulu		
+MW	MW-CT	7342878		Читипа	Chitipa		
+MW	MW-DE	7345523		Дедза	Dedza		
+MW	MW-DO	7345527		Дова	Dowa		
+MW	MW-KR	7342879		Каронга	Karonga		
+MW	MW-KS	7345529			Kasungu		
+MW	MW-LI	7345524		Лилонгве	Lilongwe		
+MW	MW-LK	5621515		Ликома	Likoma		
+MW	MW-MC	7345526		Мчиньи	Mchinji		
+MW	MW-MG	7345875		Мангочи	Mangochi		
+MW	MW-MH	7345874		Мачинга	Machinga		
+MW	MW-MU	7347097		Муланье	Mulanje		
+MW	MW-MW	7347101		Мванза	Mwanza		
+MW	MW-MZ	7343189		Мзимба	Mzimba		
+MW	MW-NB	7343188		Нхата Бэй	Nkhata Bay		
+MW	MW-NE	7800276			Neno		
+MW	MW-NI	7345528		Нтчиси	Ntchisi		
+MW	MW-NK	7343221			Nkhotakota		
+MW	MW-NS	7347767		Нсанье	Nsanje		
+MW	MW-NU	7345522		Нтчеу	Ntcheu		
+MW	MW-PH	7347098		Фаломбе	Phalombe		
+MW	MW-RU	7342877		Румфи	Rumphi		
+MW	MW-SA	7345525		Салима	Salima		
+MW	MW-TH	7347769		Тайоло	Thyolo		
+MW	MW-ZO	7345872		Зомба	Zomba		
+MX	MEX		Мексика	Мексика	Mexico		
+MX	MX-AGU	2610002		Агуаскальентес	Aguascalientes	ME01	MEX.1_1
+MX	MX-BCN	2589601		Нижняя Калифорния	Baja California	ME02	MEX.3_1
+MX	MX-BCS	2589611		Южная Нижняя Калифорния	Baja California Sur	ME03	MEX.2_1
+MX	MX-CAM	2568834		Кампече	Campeche	ME04	MEX.4_1
+MX	MX-CHH	1673425		Чиуауа	Chihuahua	ME08	MEX.6_1
+MX	MX-CHP	2556679		Чьяпас	Chiapas	ME07	MEX.5_1
+MX	MX-CMX	1376330			Mexico City	ME09	
+MX	MX-COA	1661524		Коауила	Coahuila	ME05	MEX.7_1
+MX	MX-COL	2340912		Колима	Colima	ME06	MEX.8_1
+MX	MX-DUR	2399740		Дуранго	Durango	ME10	MEX.10_1
+MX	MX-GRO	2439316		Герреро	Guerrero	ME12	MEX.12_1
+MX	MX-GUA	2340909		Гуанахуато	Guanajuato	ME11	MEX.11_1
+MX	MX-HID	1376490		Идальго	Hidalgo	ME13	MEX.13_1
+MX	MX-JAL	2340910		Халиско	Jalisco	ME14	MEX.14_1
+MX	MX-MEX	1376489		Мехико	State of Mexico	ME15	
+MX	MX-MIC	2340636		Мичоакан	Michoacán	ME16	MEX.16_1
+MX	MX-MOR	1376332		Морелос	Morelos	ME17	MEX.17_1
+MX	MX-NAY	18522414		Наярит	Nayarit	ME18	MEX.18_1
+MX	MX-NLE	1661523		Нуэво-Леон	Nuevo León	ME19	MEX.19_1
+MX	MX-OAX	2529822		Оахака	Oaxaca	ME20	MEX.20_1
+MX	MX-PUE	1376491		Пуэбла	Puebla	ME21	MEX.21_1
+MX	MX-QUE	2340903		Керетаро	Querétaro	ME22	MEX.22_1
+MX	MX-ROO	2614434		Кинтана-Роо	Quintana Roo	ME23	MEX.23_1
+MX	MX-SIN	2455086		Синалоа	Sinaloa	ME25	MEX.25_1
+MX	MX-SLP	4086617		Сан-Луис-Потоси	San Luis Potosí	ME24	MEX.24_1
+MX	MX-SON	1673426		Сонора	Sonora	ME26	MEX.26_1
+MX	MX-TAB	2556680		Табаско	Tabasco	ME27	MEX.27_1
+MX	MX-TAM	2415518		Тамаулипас	Tamaulipas	ME28	MEX.28_1
+MX	MX-TLA	1375274		Тласкала	Tlaxcala	ME29	MEX.29_1
+MX	MX-VER	2415761		Веракрус	Veracruz	ME30	MEX.30_1
+MX	MX-YUC	2614435		Юкатан	Yucatán	ME31	MEX.31_1
+MX	MX-ZAC	2399704		Сакатекас	Zacatecas	ME32	MEX.32_1
+MY	MYS		Малайзия	Малайзия	Malaysia		
+MY	MY-01	2939653		Джохор	Johor		MYS.1_1
+MY	MY-02	4444908		Кедах	Kedah		MYS.2_1
+MY	MY-03	4443571		Келантан	Kelantan		MYS.3_1
+MY	MY-04	2939673		Малакка	Malacca		MYS.6_1
+MY	MY-05	2939674		Негери-Сембилан	Negeri Sembilan		MYS.7_1
+MY	MY-06	4444595		Паханг	Pahang		MYS.8_1
+MY	MY-07	4445131		Пинанг	Penang		MYS.11_1
+MY	MY-08	4445076		Перак	Perak		MYS.9_1
+MY	MY-09	4444918		Перлис	Perlis		MYS.10_1
+MY	MY-10	2932285		Селангор	Selangor		MYS.15_1
+MY	MY-11	4444411		Тренгану	Terengganu		MYS.16_1
+MY	MY-12	3879783	Сабах	Сабах	Sabah		MYS.13_1
+MY	MY-13	3879784		Саравак	Sarawak		MYS.14_1
+MY	MY-14	2939672	Куала Лумпур	Куала-Лумпур	Kuala Lumpur		MYS.4_1
+MY	MY-15	4521286		Лабуан	Labuan		MYS.5_1
+MY	MY-16	4443881		Путраджая	Putrajaya		
+MZ	MOZ		Мозамбик	Мозамбик	Mozambique		
+MZ	MZ-A	2908366		Ньяса	Niassa Province		MOZ.8_1
+MZ	MZ-B	2908440		Маника	Manica Province		MOZ.4_1
+MZ	MZ-G	2908438		Газа	Gaza Province		MOZ.2_1
+MZ	MZ-I	2908439		Иньямбане	Inhambane Province		MOZ.3_1
+MZ	MZ-L	2908441		Мапуту	Maputo Province		MOZ.6_1
+MZ	MZ-MPM	3348644			Cidade de Maputo		MOZ.5_1
+MZ	MZ-N	2908365		Нампула	Nampula Province		MOZ.7_1
+MZ	MZ-P	2908364		Кабу-Делгаду	Cabo Delgado Province		MOZ.1_1
+MZ	MZ-Q	2997943		Замбезия	Zambezia Province		MOZ.11_1
+MZ	MZ-S	2908442		Софала	Sofala Province		MOZ.9_1
+MZ	MZ-T	2908443		Тете	Tete Province		MOZ.10_1
+NA	NAM		Намибия	Намибия	Namibia		
+NA	NA-CA	2279554		Каприви	Zambezi		
+NA	NA-ER	2279555		Эронго	Erongo Region		
+NA	NA-HA	2279556		Хардап	Hardap		
+NA	NA-KA	2279557		Карас	Karas		
+NA	NA-KE	3995170		Восточный Окаванго	Kavango East		
+NA	NA-KH	2279585		Кхомас	Khomas		
+NA	NA-KU	2279589		Кунене	Kunene Region		
+NA	NA-KW	3995171		Западный Окаванго	Kavango West		
+NA	NA-OD	2279628		Очосондьюпа	Otjozondjupa		
+NA	NA-OH	2279601		Омахеке	Omaheke		
+NA	NA-ON	2279623		Ошана	Oshana		
+NA	NA-OS	2279621		Омусати	Omusati		
+NA	NA-OT	2279627		Ошикото	Oshikoto		
+NA	NA-OW	2279597		Охангвена	Ohangwena		
+NE	NER		Нигер	Нигер	Niger		
+NE	NE-1	3218798		Агадес	Agadez Region		
+NE	NE-2	3218799		Диффа	Diffa Region		
+NE	NE-3	3218802		Досо	Dosso Region		
+NE	NE-4	3218803		Маради	Maradi Region		
+NE	NE-5	3218805		Тахуа	Tahoua Region		
+NE	NE-6	3218806		Тиллабери	Tillabéri Region		
+NE	NE-7	3218807		Зиндер	Zinder Region		
+NE	NE-8	3218804		Ниамей	Niamey		
+NG	NGA		Нигерия	Нигерия	Nigeria		
+NG	NG-AB	3713501		Абия	Abia State		
+NG	NG-AD	3720358		Адамава	Adamawa State		
+NG	NG-AK	3715359		Аква-Ибом	Akwa Ibom State		NGA.3_1
+NG	NG-AN	3715505		Анамбра	Anambra State		NGA.4_1
+NG	NG-BA	3722233		Баучи	Bauchi State		NGA.5_1
+NG	NG-BE	3716076		Бенуэ	Benue State		
+NG	NG-BO	3721167		Борно	Borno State		
+NG	NG-BY	3715844		Байельса	Bayelsa State		NGA.6_1
+NG	NG-CR	3716250		Кросс-Ривер	Cross River State		NGA.9_1
+NG	NG-DE	3716950		Дельта	Delta State		NGA.10_1
+NG	NG-EB	3717071		Эбоньи	Ebonyi State		NGA.11_1
+NG	NG-ED	3717119		Эдо	Edo State		NGA.12_1
+NG	NG-EK	3717154		Экити	Ekiti State		NGA.13_1
+NG	NG-EN	3717212		Энугу	Enugu State		
+NG	NG-FC	3717259		Федеральная столичная территория	Federal Capital Territory		NGA.15_1
+NG	NG-GO	3720422		Гомбе	Gombe State		NGA.16_1
+NG	NG-IM	3717825		Имо	Imo State		
+NG	NG-JI	3703236		Джигава	Jigawa State		NGA.18_1
+NG	NG-KD	3709353		Кадуна	Kaduna State		NGA.19_1
+NG	NG-KE	3707933		Кебби	Kebbi State		
+NG	NG-KN	3710302		Кано	Kano State		NGA.20_1
+NG	NG-KO	3717971		Коги	Kogi State		NGA.23_1
+NG	NG-KT	3711481		Кацина	Katsina State		
+NG	NG-KW	3718090		Квара	Kwara State		
+NG	NG-LA	3718182		Лагос	Lagos State		
+NG	NG-NA	3720495		Насарава	Nasarawa State		
+NG	NG-NI	3718384		Нигерия	Niger State		NGA.27_1
+NG	NG-OG	3718463		Огун	Ogun State		NGA.28_1
+NG	NG-ON	3718605		Ондо	Ondo State		NGA.29_1
+NG	NG-OS	3718720		Осун	Osun State		NGA.30_1
+NG	NG-OY	3720554		Ойо	Oyo State		NGA.31_1
+NG	NG-PL	3720611		Плато	Plateau State		
+NG	NG-RI	3720743		Риверс	Rivers State		NGA.33_1
+NG	NG-SO	3707368		Сокото	Sokoto State		
+NG	NG-TA	3720850		Тараба	Taraba State		
+NG	NG-YO	3698564		Йобе	Yobe		
+NG	NG-ZA	3706956		Замфара	Zamfara State		NGA.37_1
+NI	NIC		Никарагуа	Никарагуа	Nicaragua		
+NI	NI-AN	2195034			North Caribbean Coast		
+NI	NI-AS	2195081			South Caribbean Coast		
+NI	NI-BO	2194862			Boaco		
+NI	NI-CA	3634063			Carazo		
+NI	NI-CI	2194907			Chinandega		
+NI	NI-CO	2194866			Chontales		
+NI	NI-ES	2194930			Estelí		
+NI	NI-GR	3634064			Granada Department		
+NI	NI-JI	2196713			Jinotega		
+NI	NI-LE	2194905			León		
+NI	NI-MD	2194929			Madriz Department		
+NI	NI-MN	2194897			Managua		
+NI	NI-MS	3634065			Masaya		
+NI	NI-MT	2194958			Matagalpa		
+NI	NI-NS	2194941			Nueva Segovia		
+NI	NI-RI	3634066			Rivas		
+NI	NI-SJ	2194832			Río San Juan		
+NL	NLD		Нидерланд	Нидерланды	Netherlands		
+NL	NL-DR	47540		Дренте	Drenthe	NL13	NLD.1_1
+NL	NL-FL	47407		Флеволанд	Flevoland	NL23	NLD.2_1
+NL	NL-FR	47381		Фрисландия	Frisia	NL12	
+NL	NL-GE	47554		Гелдерланд	Gelderland	NL22	NLD.4_1
+NL	NL-GR	47826		Гронинген	Groningen	NL11	NLD.5_1
+NL	NL-LI	47793		Лимбург	Limburg	NL42	NLD.7_1
+NL	NL-NB	47696		Северный Брабант	North Brabant	NL41	NLD.8_1
+NL	NL-NH	47654		Северная Голландия	North Holland	NL32	NLD.9_1
+NL	NL-OV	47608		Оверэйссел	Overijssel	NL21	NLD.10_1
+NL	NL-UT	47667		Утрехт	Utrecht	NL35	NLD.11_1
+NL	NL-ZE	47806		Зеландия	Zeeland	NL34	NLD.12_1
+NL	NL-ZH	47772		Южная Голландия	South Holland	NL36	NLD.14_1
+NO	NOR		Норвегия	Норвегия	Norway		
+NO	NO-03	406091		Осло	Oslo		
+NO	NO-11	405836		Ругаланн	Rogaland		
+NO	NO-15	406868		Мёре-ог-Ромсдал	Møre og Romsdal		
+NO	NO-18	408105		Нурланн	Nordland		
+NO	NO-21	1337397		Шпицберген	Svalbard		
+NO	NO-22	1337126		Ян-Майен	Jan Mayen		
+NO	NO-31	406060		Эстфолл	Østfold		
+NO	NO-32	406106		Акерсхус	Akershus		
+NO	NO-33	412297		Бускеруд	Buskerud		
+NO	NO-34	10155527		Иннландет	Innlandet		
+NO	NO-39	404589		Вестфолл	Vestfold		
+NO	NO-40	405156		Телемарк	Telemark		
+NO	NO-42	10155517		Агдер	Agder		
+NO	NO-46	10155543		Вестланн	Vestland		
+NO	NO-50	406567		Трёнделаг	Trøndelag		
+NO	NO-55	407717		Тромс	Troms		
+NO	NO-56	406389		Финнмарк	Finnmark		
+NP	NPL		Непал	Непал	Nepal		
+NP	NP-P1	10489132		1-я провинция	Koshi Province		NPL.6_1
+NP	NP-P2	10489318		Мадхеш	Madhesh Province		NPL.7_1
+NP	NP-P3	10489317		Багмати-Прадеш	Bagamati Province		NPL.8_1
+NP	NP-P4	10489605		Гандаки-Прадеш	Gandaki Province		NPL.9_1
+NP	NP-P5	10493722		Лумбини-Прадеш	Lumbini Province		NPL.10_1
+NP	NP-P6	10493723		Карнали-Прадеш	Karnali Province		NPL.11_1
+NP	NP-P7	10488187		Судурпаштин-Прадеш	Sudurpashchim Province		NPL.12_1
+NR	NRU		Науру	Науру	Nauru		
+NR	NR-01	8437545			Aiwo District		
+NR	NR-02	8437552			Anabar District		
+NR	NR-03	8437551			Anetan District		
+NR	NR-04	8382189			Anibare District		
+NR	NR-05	8437549			Baitsi District		
+NR	NR-06	8437544			Boe District		
+NR	NR-07	8437555			Buada District		
+NR	NR-08	8437546			Denigomodu District		
+NR	NR-09	8437550			Ewa District		
+NR	NR-10	8382150			Ijuw District		
+NR	NR-11	8437553			Meneng District		
+NR	NR-12	8437547			Nibok District		
+NR	NR-13	8437548			Uaboe District		
+NR	NR-14	8384066			Yaren District		
+NZ	NZL		Жаңа Зеландия	Новая Зеландия	New Zealand		
+NZ	NZ-AUK	2094141			Auckland	NZ12	NZL.1_1
+NZ	NZ-BOP	1790755			Bay of Plenty	NZ14	NZL.2_1
+NZ	NZ-CAN	1640137		Кентербери	Canterbury	NZ23	NZL.3_1
+NZ	NZ-CIT	2647558		Архипелаг Чатем	Chatham Islands		
+NZ	NZ-GIS	2643819			Gisborne	NZ15	NZL.5_1
+NZ	NZ-HKB	1643811			Hawke's Bay	NZ16	NZL.6_1
+NZ	NZ-MBH	4266977			Marlborough		NZL.8_1
+NZ	NZ-MWT	1638992			Manawatū-Whanganui	NZ18	NZL.7_1
+NZ	NZ-NSN	4266962			Nelson		
+NZ	NZ-NTL	2133870			Northland	NZ11	NZL.11_1
+NZ	NZ-OTA	1640138		Отаго	Otago	NZ24	NZL.12_1
+NZ	NZ-STL	1640159		Саутленд	Southland	NZ25	NZL.14_1
+NZ	NZ-TAS	4266979			Tasman		
+NZ	NZ-TKI	1643812			Taranaki	NZ17	NZL.15_1
+NZ	NZ-WGN	1638991			Wellington	NZ19	NZL.18_1
+NZ	NZ-WKO	2094142			Waikato	NZ13	NZL.17_1
+NZ	NZ-WTC	1640136			West Coast	NZ22	NZL.19_1
+OM	OMN		Оман	Оман	Oman		
+OM	OM-BJ	3994012		Южная Эль-Батина	Al Batinah South Governorate		
+OM	OM-BS	3781240		Северная Эль-Батина	Al Batinah North Governorate		
+OM	OM-BU	3781313		Эль-Бурайми	Al Buraimi Governorate		
+OM	OM-DA	3781241		Эд-Дахилия	Ad Dakhiliyah Governorate		
+OM	OM-MA	3781239	Маскат	Маскат	Muscat Governorate		
+OM	OM-MU	3781315		Мусандам	Musandam Governorate		
+OM	OM-SJ	10169426		Южная Эш-Шаркия	Ash Sharqiyah South Governorate		
+OM	OM-SS	10169425		Северная Эш-Шаркия	Ash Sharqiyah North Governorate		
+OM	OM-WU	3781238		Эль-Вуста	Al Wusta Governorate		
+OM	OM-ZA	3781242		Эз-Захира	Ad Dhahirah Governorate		
+OM	OM-ZU	3781314		Дофар	Dhofar Governorate		
+PA	PAN		Панама	Панама	Panama		
+PA	PA-1	3420383		Бокас-Дель-Торо	Bocas del Toro		PAN.1_1
+PA	PA-10	5740664		Западная Панама	Panamá Oeste		PAN.11_1
+PA	PA-2	5748368		Кокле	Coclé		PAN.3_1
+PA	PA-3	5740655		Колон	Colón		PAN.4_1
+PA	PA-4	5740681		Чирики	Chiriquí		PAN.2_1
+PA	PA-5	5740656		Дарьен	Darién		PAN.5_1
+PA	PA-6	5740659		Эррера	Herrera		PAN.7_1
+PA	PA-7	5740662		Лос-Сантос	Los Santos		PAN.9_1
+PA	PA-8	5740665		Панама	Panamá Province		PAN.12_1
+PA	PA-9	5740666		Верагуас	Veraguas		PAN.13_1
+PA	PA-EM	5740657		Эмбера-Воунаан	Emberá-Wounaan		
+PA	PA-KY	5740658		Гуна-Яла	Guna Yala		
+PA	PA-NB	5740663		Нгобе-Бугле	Ngäbe-Buglé		
+PA	PA-NT	13458933		Назо Терибе	Naso Tjër Di		
+PE	PER		Перу	Перу	Peru		
+PE	PE-AMA	1973462		Амасонас	Amazonas	PE01	PER.1_1
+PE	PE-ANC	1953170		Анкаш	Ancash	PE02	PER.2_1
+PE	PE-APU	1929522		Апуримак	Apurímac	PE03	PER.3_1
+PE	PE-ARE	1879287		Арекипа	Arequipa	PE04	PER.4_1
+PE	PE-AYA	1930901		Аякучо	Ayacucho	PE05	PER.5_1
+PE	PE-CAJ	1896111		Кахамарка	Cajamarca	PE06	PER.6_1
+PE	PE-CAL	1944657		Кальяо	Callao	PE07	
+PE	PE-CUS	1923695		Куско	Cusco	PE08	PER.8_1
+PE	PE-HUC	1954493		Уануко	Huánuco	PE10	PER.10_1
+PE	PE-HUV	1933551		Уанкавелика	Huancavelica	PE09	PER.9_1
+PE	PE-ICA	1899013		Ика	Ica	PE11	PER.11_1
+PE	PE-JUN	1948258		Хунин	Junín	PE12	PER.12_1
+PE	PE-LAL	1967959		Ла-Либертад	La Libertad	PE13	PER.13_1
+PE	PE-LAM	1969722		Ламбаеке	Lambayeque	PE14	PER.14_1
+PE	PE-LIM	1944659		Лима	Lima	PE15	PER.16_1
+PE	PE-LOR	1994077		Лорето	Loreto	PE16	PER.17_1
+PE	PE-MDD	1891287		Мадре-де-Дьос	Madre de Dios	PE17	PER.18_1
+PE	PE-MOQ	1875889		Мокегуа	Moquegua	PE18	PER.19_1
+PE	PE-PAS	1948452		Паско	Pasco	PE19	PER.20_1
+PE	PE-PIU	1986151		Пьюра	Piura	PE20	PER.21_1
+PE	PE-PUN	1907899		Пуно	Puno	PE21	PER.22_1
+PE	PE-SAM	1971661		Сан-Мартин	San Martín	PE22	PER.23_1
+PE	PE-TAC	1874307		Такна	Tacna	PE23	PER.24_1
+PE	PE-TUM	1986974		Тумбес	Tumbes	PE24	PER.25_1
+PE	PE-UCA	1921996		Укаяли	Ucayali	PE25	PER.26_1
+PG	PNG		Папуа — Жаңа Гвинея	Папуа — Новая Гвинея	Papua New Guinea		
+PG	PG-CPK	311773		Симбу	Simbu		
+PG	PG-CPM	311783		Центральная провинция	Central		
+PG	PG-EBR	3777381		Восточная Новая Британия	East New Britain		
+PG	PG-EHG	311774		Истерн-Хайлендс	Eastern Highlands		
+PG	PG-EPW	311771		Энга	Enga		
+PG	PG-ESW	311778		Восточный Сепик	East Sepik		
+PG	PG-GPK	311775		Галф	Gulf		
+PG	PG-HLA	3778575		Хела	Hela		
+PG	PG-JWK	3778576		Дживака	Jiwaka		
+PG	PG-MBA	311782		Милн-Бей	Milne Bay		
+PG	PG-MPL	311780		Моробе	Morobe		
+PG	PG-MPM	311779		Маданг	Madang		
+PG	PG-MRL	3777382		Манус	Manus		
+PG	PG-NCD	269423		Национальный столичный округ	National Capital District		
+PG	PG-NIK	3777383		Новая Ирландия	New Ireland		
+PG	PG-NPP	311781		Оро	Oro		
+PG	PG-NSB	3777380		Автономный регион Бугенвиль	Autonomous Region of Bougainville		
+PG	PG-SAN	311777		Сандаун	Sandaun		
+PG	PG-SHM	311770		Саутерн-Хайлендс	Southern Highlands		
+PG	PG-WBK	3777384		Западная Новая Британия	West New Britain		
+PG	PG-WHM	311772		Уэстерн-Хайлендс	Western Highlands		
+PG	PG-WPD	311776		Западная провинция	Western		
+PH	PHL		Филиппин аралдары	Филиппины	Philippines		
+PH	PH-00	147488		Национальный столичный регион	Metro Manila		
+PH	PH-ABR	52299		Абра	Abra		
+PH	PH-AGN	1507282		Северный Агусан	Agusan del Norte		
+PH	PH-AGS	52297			Agusan del Sur		
+PH	PH-AKL	1506745			Aklan		
+PH	PH-ALB	1504625		Албай	Albay		
+PH	PH-ANT	1506746		Антике	Antique		
+PH	PH-APA	52296		Апаяо	Apayao		
+PH	PH-AUR	1504662		Аурора	Aurora		
+PH	PH-BAN	1504680		Батаан	Bataan		
+PH	PH-BAS	1513281		Басилан	Basilan		
+PH	PH-BEN	52304		Бенгет	Benguet		
+PH	PH-BIL	1506424		Билиран	Biliran		
+PH	PH-BOH	1550487		Бохоль	Bohol		
+PH	PH-BTG	1504427		Батангас	Batangas		
+PH	PH-BTN	1506352		Батанес	Batanes		
+PH	PH-BUK	48393		Букиднон	Bukidnon		
+PH	PH-BUL	1504656		Булакан	Bulacan		
+PH	PH-CAG	1504756		Кагаян	Cagayan		
+PH	PH-CAM	1552824		Камигин	Camiguin		
+PH	PH-CAN	1504550		Северный Камаринес	Camarines Norte		
+PH	PH-CAP	1550483			Capiz		
+PH	PH-CAS	1504551		Южный Камаринес	Camarines Sur		
+PH	PH-CAT	1506351			Catanduanes		
+PH	PH-CAV	1503544		Кавите	Cavite		
+PH	PH-CEB	1506936		Себу	Cebu		
+PH	PH-COM	1507283			Davao de Oro		
+PH	PH-DAO	1507095			Davao Oriental		
+PH	PH-DAS	1513050		Южный Давао	Davao del Sur		
+PH	PH-DAV	1507313		Северный Давао	Davao del Norte		
+PH	PH-DIN	1507007			Dinagat Islands		
+PH	PH-DVO	3304098			Davao Occidental		
+PH	PH-EAS	1506373		Восточный Самар	Eastern Samar		
+PH	PH-GUI	1506802			Guimaras		
+PH	PH-IFU	52303		Ифугао	Ifugao		
+PH	PH-ILI	1506774			Iloilo		
+PH	PH-ILN	1504744		Северный Илокос	Ilocos Norte		
+PH	PH-ILS	1504724		Южный Илокос	Ilocos Sur		
+PH	PH-ISA	1504761		Исабела	Isabela		
+PH	PH-KAL	52300		Калинга	Kalinga		
+PH	PH-LAG	1503483		Лагуна	Laguna		
+PH	PH-LAN	1513179		Северный Ланао	Lanao del Norte		
+PH	PH-LAS	1513166			Lanao del Sur		
+PH	PH-LEY	1506532		Лейте	Leyte		
+PH	PH-LUN	1504722		Ла-Унион	La Union		
+PH	PH-MAD	1506331		Мариндуке	Marinduque		
+PH	PH-MAS	1506350		Масбате	Masbate		
+PH	PH-MDC	1506320		Западный Миндоро	Occidental Mindoro		
+PH	PH-MDR	1506328		Восточный Миндоро	Oriental Mindoro		
+PH	PH-MGN	14595842			Maguindanao del Norte		
+PH	PH-MGS	1513165			Maguindanao del Sur		
+PH	PH-MOU	52301		Горная провинция	Mountain Province		
+PH	PH-MSC	1513208		Западный Мисамис	Misamis Occidental		
+PH	PH-MSR	1513190		Восточный Мисамис	Misamis Oriental		
+PH	PH-NCO	1513151		Котабато	Cotabato		
+PH	PH-NEC	1506913		Западный Негрос	Negros Occidental		
+PH	PH-NER	1506914		Восточный Негрос	Negros Oriental		
+PH	PH-NSA	1506364		Северный Самар	Northern Samar		
+PH	PH-NUE	52306		Новая Эсиха	Nueva Ecija		
+PH	PH-NUV	52305		Новая Виская	Nueva Vizcaya		
+PH	PH-PAM	1504669		Пампанга	Pampanga		
+PH	PH-PAN	1504701		Пангасинан	Pangasinan		
+PH	PH-PLW	1506669		Палаван	Palawan		
+PH	PH-QUE	1504500		Кесон	Quezon		
+PH	PH-QUI	52302		Кирино	Quirino		
+PH	PH-RIZ	1504641		Рисаль	Rizal		
+PH	PH-ROM	1506343		Ромблон	Romblon		
+PH	PH-SAR	1513098		Сарангани	Sarangani		
+PH	PH-SCO	1513131		Южный Котабато	South Cotabato		
+PH	PH-SIG	3604058		Сикихор	Siquijor		
+PH	PH-SLE	1506605		Южный Лейте	Southern Leyte		
+PH	PH-SLU	1513292		Сулу	Sulu		
+PH	PH-SOR	1504631		Сорсогон	Sorsogon		
+PH	PH-SUK	1513160		Султан-Кударат	Sultan Kudarat		
+PH	PH-SUN	1507031			Surigao del Norte		
+PH	PH-SUR	1507067			Surigao del Sur		
+PH	PH-TAR	52307		Тарлак	Tarlac		
+PH	PH-TAW	1513298		Тави-Тави	Tawi-Tawi		
+PH	PH-WSA	1506416		Самар	Samar		
+PH	PH-ZAN	1513211		Северная Замбоанга	Zamboanga del Norte		
+PH	PH-ZAS	1513233		Южная Замбоанга	Zamboanga del Sur		
+PH	PH-ZMB	1504691		Самбалес	Zambales		
+PH	PH-ZSI	1513227		Замбоанга-Сибугей	Zamboanga Sibugay		
+PH	PH-r11124741	11124741			Lucena		
+PH	PH-r11349321	11349321		Баколод	Bacolod		
+PH	PH-r12163916	12163916			Lapu-Lapu		
+PH	PH-r12165003	12165003			Mandaue		
+PH	PH-r12455830	12455830		Себу	Cebu City		
+PH	PH-r13946201	13946201			Baguio		
+PH	PH-r14128978	14128978	Олонгапо	Олонгапо	Olongapo		
+PH	PH-r14141553	14141553			Butuan		
+PH	PH-r14144757	14144757		Генерал-Сантос	General Santos		
+PH	PH-r21710245	21710245			Special Geographic Area		
+PH	PH-r2387482	2387482		Кагаян-де-Оро	Cagayan de Oro		
+PH	PH-r3499101	3499101			Iloilo City		
+PH	PH-r3617877	3617877		Замбоанга	Zamboanga City		
+PH	PH-r3818838	3818838			Iligan		
+PH	PH-r3821368	3821368			Cotabato City		
+PH	PH-r3936841	3936841		Давао	Davao City		
+PH	PH-r5154028	5154028		Таклобан	Tacloban		
+PH	PH-r9386775	9386775		Анхелес	Angeles		
+PH	PH-r9481097	9481097		Пуэрто-Принсеса	Puerto Princesa		
+PK	PAK		Пәкістан	Пакистан	Pakistan		
+PK	PK-BA	357968		Белуджистан	Balochistan		PAK.2_1
+PK	PK-GB	357995		Гилгит-Балтистан	Gilgit-Baltistan		
+PK	PK-IS	358002		Федеральная столичная территория	Islamabad Capital Territory		
+PK	PK-JK	3780130		Азад Кашмир	Azad Kashmir		
+PK	PK-KP	3780131		Хайбер-Пахтунхва	Khyber Pakhtunkhwa		
+PK	PK-PB	357988		Пенджаб	Punjab		PAK.7_1
+PK	PK-SD	357981		Синд	Sindh		PAK.8_1
+PL	POL		Польша	Польша	Poland		
+PL	PL-02	224457	Төменгі Селезия войводалығы	Нижнесилезское воеводство	Lower Silesian Voivodeship	PL51	
+PL	PL-04	223407	Куявия-Померания войводалығы	Куявско-Поморское воеводство	Kuyavian-Pomeranian Voivodeship	PL61	
+PL	PL-06	130919	Лүблин войводалығы	Люблинское воеводство	Lublin Voivodeship	PL81	
+PL	PL-08	130969	Лубуш войводалығы	Любушское воеводство	Lubusz Voivodeship	PL43	
+PL	PL-10	224458	Лодзь войводалығы	Лодзинское воеводство	Łódź Voivodeship	PL71	
+PL	PL-12	224459	Кіші Полша войводалығы	Малопольское воеводство	Lesser Poland Voivodeship	PL21	
+PL	PL-14	130935	Мазовец войводалығы	Мазовецкое воеводство	Masovian Voivodeship		
+PL	PL-16	224460	Ополе войводалығы	Опольское воеводство	Opole Voivodeship	PL52	
+PL	PL-18	130957	Асты Карпат войводалығы	Подкарпатское воеводство	Subcarpathian Voivodeship	PL82	
+PL	PL-20	224461	Подлас войводалығы	Подляское воеводство	Podlachia Voivodeship	PL84	
+PL	PL-22	130975	Померания войводалығы	Поморское воеводство	Pomeranian Voivodeship	PL63	
+PL	PL-24	224462	Селезия войводалығы	Силезское воеводство	Silesian Voivodeship	PL22	
+PL	PL-26	130914	Свенто Кшиш войводалығы	Свентокшиское воеводство	Holy Cross Voivodeship	PL72	
+PL	PL-28	223408	Вармия-Мазурия войводалығы	Варминско-Мазурское воеводство	Warmian-Masurian Voivodeship	PL62	
+PL	PL-30	130971	Ұлы Полша войводалығы	Великопольское воеводство	Greater Poland Voivodeship	PL41	
+PL	PL-32	104401	Батыс Померания войводалығы	Западно-Поморское воеводство	West Pomeranian Voivodeship	PL42	
+PS	PSE		Палестина аймақтары	Палестинские территории	Palestinian Territories		
+PS	PS-DEB	4731198		провинция Дейр-эль-Балах	Deir al-Balah Governorate		
+PS	PS-GZA	3935814		провинция Газа	Gaza Governorate		
+PS	PS-KYS	4731199		провинция Хан-Юнис	Khan Yunis Governorate		
+PS	PS-NGZ	4731200		провинция Северная Газа	North Gaza Governorate		
+PS	PS-RFH	4731201		провинция Рафах	Rafah Governorate		
+PS	PS-WBK	1613659		Западный берег реки Иордан	West Bank		
+PT	PRT		Португалия	Португалия	Portugal		
+PT	PT-01	3920249			Aveiro		
+PT	PT-02	5134927			Beja		
+PT	PT-03	3738284			Braga		
+PT	PT-04	3905929			Bragança		
+PT	PT-05	4104644			Castelo Branco		
+PT	PT-06	4875183			Coimbra		
+PT	PT-07	5130767			Évora		
+PT	PT-08	1278415			Faro		
+PT	PT-09	3905924			Guarda		
+PT	PT-10	5011694			Leiria		
+PT	PT-11	2897141		Лиссабон	Lisbon		
+PT	PT-12	5123448			Portalegre		
+PT	PT-13	3459013			Porto		
+PT	PT-14	5122644			Santarém		
+PT	PT-15	5143590			Setúbal		
+PT	PT-16	3898131			Viana do Castelo		
+PT	PT-17	3967823			Vila Real		
+PT	PT-18	3920285			Viseu		
+PT	PT-20	1629146		Азорские острова	Azores		
+PT	PT-30	1629145		Мадейра	Madeira		
+PW	PLW		Палау	Палау	Palau		
+PW	PW-002	3825286			Aimeliik		
+PW	PW-004	3825287			Airai		
+PW	PW-010	3825288			Angaur		
+PW	PW-050	3825289			Hatohobei		
+PW	PW-100	3825302			Kayangel		
+PW	PW-150	3825290		Корор	Koror		
+PW	PW-212	3825291			Melekeok		
+PW	PW-214	3825292			Ngaraard		
+PW	PW-218	3825293			Ngarchelong		
+PW	PW-222	3825294			Ngardmau		
+PW	PW-224	3825296			Ngatpang		
+PW	PW-226	3825297			Ngchesar		
+PW	PW-227	3825295			Ngeremlengui		
+PW	PW-228	3825298			Ngiwal		
+PW	PW-350	3825299			Peleliu		
+PW	PW-370	3825300			Sonsorol		
+PY	PRY		Парагвай	Парагвай	Paraguay		
+PY	PY-1	389885			Concepción		PRY.10_1
+PY	PY-10	389891			Alto Paraná		PRY.2_1
+PY	PY-11	389892			Central Department		PRY.9_1
+PY	PY-12	389895			Ñeembucú		PRY.15_1
+PY	PY-13	389886			Amambay		PRY.3_1
+PY	PY-14	389888			Canindeyú		PRY.8_1
+PY	PY-15	389884			Presidente Hayes		
+PY	PY-16	389882		Альто-Парагвай	Alto Paraguay		PRY.1_1
+PY	PY-19	389883		Бокерон	Boquerón		PRY.5_1
+PY	PY-2	389887			San Pedro		PRY.18_1
+PY	PY-3	389889			Cordillera Department		PRY.11_1
+PY	PY-4	389894			Guairá		PRY.12_1
+PY	PY-5	389890			Caaguazú		PRY.6_1
+PY	PY-6	389897		Каасапа	Caazapá		PRY.7_1
+PY	PY-7	389898			Itapúa		PRY.13_1
+PY	PY-8	389896			Misiones		PRY.14_1
+PY	PY-9	389893			Department of Paraguari		PRY.16_1
+PY	PY-ASU	12556624			Distrito Capital		PRY.4_1
+QA	QAT		Катар	Катар	Qatar		
+QA	QA-DA	27332	Доһа	Доха	Doha		
+QA	QA-KH	27329		Эль-Хаур	Al Khor and Al Thakhira		
+QA	QA-MS	27335		Эш-Шамаль	Ash Shamal		
+QA	QA-RA	27331		Эр-Райян	Al Rayyan		
+QA	QA-SH	27330		Эш-Шахания	Al Shahaniya		
+QA	QA-US	27328		Умм-Салаль	Umm Salal		
+QA	QA-WA	27337		Эль-Вакра	Al Wakrah		
+QA	QA-ZA	11146904		Эд-Дайиан	Al-Daayen		
+RO	ROU		Румыния	Румыния	Romania		
+RO	RO-AB	194271		Алба	Alba		ROU.1_1
+RO	RO-AG	2261315		Арджеш	Argeș		ROU.3_1
+RO	RO-AR	2248721		Арад	Arad		ROU.2_1
+RO	RO-B	377733	Бухарест	Бухарест	Bucharest		ROU.10_1
+RO	RO-BC	2248681		Бакэу	Bacău		ROU.4_1
+RO	RO-BH	91731		Бихор	Bihor		ROU.5_1
+RO	RO-BN	55466		Бистрица-Нэсэуд	Bistrița-Năsăud		ROU.6_1
+RO	RO-BR	2355512		Брэила	Brăila		ROU.9_1
+RO	RO-BT	2256729		Ботошани	Botoșani		ROU.7_1
+RO	RO-BV	2248612		Брашов	Brașov		ROU.8_1
+RO	RO-BZ	2355511		Бузэу	Buzău		ROU.11_1
+RO	RO-CJ	91733		Клуж	Cluj		ROU.14_1
+RO	RO-CL	2367015		Кэлэраши	Călărași		ROU.12_1
+RO	RO-CS	2366873		Караш-Северин	Caraș-Severin		ROU.13_1
+RO	RO-CT	2367022		Констанца	Constanța		ROU.15_1
+RO	RO-CV	2248621		Ковасна	Covasna		ROU.16_1
+RO	RO-DB	2355471		Дымбовица	Dâmbovița		ROU.17_1
+RO	RO-DJ	2366970		Долж	Dolj		ROU.18_1
+RO	RO-GJ	2261275		Горж	Gorj		ROU.21_1
+RO	RO-GL	2260192		Галац	Galați		ROU.19_1
+RO	RO-GR	2366987		Джурджу	Giurgiu		ROU.20_1
+RO	RO-HD	2248737		Хунедоара	Hunedoara		ROU.23_1
+RO	RO-HR	2248660		Харгита	Harghita		ROU.22_1
+RO	RO-IF	2366996		Илфов	Ilfov		ROU.26_1
+RO	RO-IL	2355517		Яломица	Ialomița		ROU.25_1
+RO	RO-IS	2256747		Яссы	Iași		ROU.24_1
+RO	RO-MH	2366962		Мехединци	Mehedinți		ROU.28_1
+RO	RO-MM	72481		Марамуреш	Maramureș		ROU.27_1
+RO	RO-MS	2248573		Муреш	Mureș		ROU.29_1
+RO	RO-NT	2248675		Нямц	Neamț		ROU.30_1
+RO	RO-OT	2366978		Олт	Olt		ROU.31_1
+RO	RO-PH	2355507		Прахова	Prahova		ROU.32_1
+RO	RO-SB	2248586		Сибиу	Sibiu		ROU.35_1
+RO	RO-SJ	91685		Сэлаж	Sălaj		ROU.33_1
+RO	RO-SM	72482		Сату-Маре	Satu Mare		ROU.34_1
+RO	RO-SV	2077868		Сучава	Suceava		ROU.36_1
+RO	RO-TL	2367044		Тулча	Tulcea		ROU.39_1
+RO	RO-TM	2366863		Тимиш	Timiș		ROU.38_1
+RO	RO-TR	2366986		Телеорман	Teleorman		ROU.37_1
+RO	RO-VL	2261289		Вылча	Vâlcea		ROU.40_1
+RO	RO-VN	2260187		Вранча	Vrancea		ROU.42_1
+RO	RO-VS	2256753		Васлуй	Vaslui		ROU.41_1
+RS	SRB		Сербия	Сербия	Serbia		
+RS	RS-00	1677007	Белград	Город Белград	City of Belgrade		
+RS	RS-01	1639630		Северно-Бачский административный округ	North Backa Administrative District		
+RS	RS-02	1639821		Средне-Банатский административный округ	Central Banat Administrative District		
+RS	RS-03	1639617		Северно-Банатский административный округ	North Banat Administrative District		
+RS	RS-04	1639496		Южно-Банатский административный округ	South Banat Administrative District		
+RS	RS-05	1639908		Западно-Бачский административный округ	West Backa Administrative District		
+RS	RS-06	1649671		Южно-Бачский административный округ	South Backa Administrative District		
+RS	RS-07	1639341		Сремский административный округ	Srem Administrative District		
+RS	RS-08	1765275		Мачванский административный округ	Macva Administrative District		
+RS	RS-09	2107511		Колубарский административный округ	Kolubara Administrative District		
+RS	RS-10	2107619		Подунайский административный округ	Podunavlje Administrative District		
+RS	RS-11	2109236		Браничевский административный округ	Branicevo Administrative District		
+RS	RS-12	2109264		Шумадийский административный округ	Sumadija Administrative District		
+RS	RS-13	2109306		Поморавский административный округ	Pomoravlje Administrative District		
+RS	RS-14	1708277		Борский административный округ	Bor Administrative District		
+RS	RS-15	2114083		Заечарский административный округ	Zajecar Administrative District		
+RS	RS-16	2114084		Златиборский административный округ	Zlatibor Administrative District		
+RS	RS-17	2114082		Моравичский административный округ	Moravica Administrative District		
+RS	RS-18	2116926		Рашский административный округ	Raska Administrative District		
+RS	RS-19	2117182		Расинский административный округ	Rasina Administrative District		
+RS	RS-20	2117179		Нишавский административный округ	Nisava Administrative District		
+RS	RS-21	2117109		Топличский административный округ	Toplica Administrative District		
+RS	RS-22	2117003		Пиротский административный округ	Pirot Administrative District		
+RS	RS-23	2117027		Ябланичский административный округ	Jablanica Administrative District		
+RS	RS-24	2015385		Пчиньский административный округ	Pcinja Administrative District		
+RU	RUS		Ресей	Россия	Russia		
+RU	RU-AD	253256		Адыгея	Republic of Adygea	RU30	RUS.1_1
+RU	RU-AL	145194	Алтай Республикасы	Республика Алтай	Altai Republic	RU63	
+RU	RU-ALT	144764		Алтайский край	Altai Krai	RU67	RUS.2_1
+RU	RU-AMU	147166		Амурская область	Amur Oblast	RU79	RUS.3_1
+RU	RU-ARK	140337		Архангельская область	Arkhangelsk Oblast	RU21	RUS.4_1
+RU	RU-AST	112819	Астрахан облысы	Астраханская область	Astrakhan Oblast	RU33	RUS.5_1
+RU	RU-BA	77677	Башқұртстан	Башкортостан	Bashkortostan	RU43	RUS.6_1
+RU	RU-BEL	83184		Белгородская область	Belgorod Oblast	RU01	RUS.7_1
+RU	RU-BRY	81997		Брянская область	Bryansk Oblast	RU02	RUS.8_1
+RU	RU-BU	145729	Бурятия	Бурятия	Buryatia	RU64	RUS.9_1
+RU	RU-CE	109877		Чеченская Республика	Chechnya	RU41	RUS.10_1
+RU	RU-CHE	77687	Челябі облысы	Челябинская область	Chelyabinsk Oblast	RU62	RUS.11_1
+RU	RU-CHU	151231		Чукотский автономный округ	Chukotka Autonomous Okrug	RU83	RUS.12_1
+RU	RU-CU	80513		Чувашия	Chuvashia	RU48	RUS.13_1
+RU	RU-DA	109876		Дагестан	Dagestan	RU36	RUS.15_1
+RU	RU-IN	253252		Ингушетия	Ingushetia	RU37	RUS.17_1
+RU	RU-IRK	145454		Иркутская область	Irkutsk Oblast	RU70	RUS.18_1
+RU	RU-IVA	85617		Ивановская область	Ivanovo Oblast	RU05	RUS.19_1
+RU	RU-KAM	151233		Камчатский край	Kamchatka Krai	RU76	RUS.24_1
+RU	RU-KB	109879		Кабардино-Балкария	Kabardino-Balkaria	RU38	RUS.20_1
+RU	RU-KC	109878		Карачаево-Черкесия	Karachay-Cherkessia	RU39	RUS.25_1
+RU	RU-KDA	108082		Краснодарский край	Krasnodar Krai	RU32	RUS.34_1
+RU	RU-KEM	144763		Кемеровская область	Kemerovo Oblast–Kuzbass	RU71	
+RU	RU-KGD	103906		Калининградская область	Kaliningrad	RU24	RUS.21_1
+RU	RU-KGN	140290	Қорған облысы	Курганская область	Kurgan Oblast	RU57	RUS.36_1
+RU	RU-KHA	151223		Хабаровский край	Khabarovsk Krai	RU78	RUS.28_1
+RU	RU-KHM	140296		Ханты-Мансийский автономный округ — Югра	Khanty-Mansiysk Autonomous Okrug – Ugra	RU60	
+RU	RU-KIR	115100		Кировская область	Kirov Oblast	RU50	RUS.31_1
+RU	RU-KK	190911		Хакасия	Khakassia	RU66	RUS.29_1
+RU	RU-KL	108083	Қалмақстан Республикасы	Калмыкия	Republic of Kalmykia	RU31	RUS.22_1
+RU	RU-KLU	81995		Калужская область	Kaluga Oblast	RU06	RUS.23_1
+RU	RU-KO	115136		Республика Коми	Komi Republic	RU20	RUS.32_1
+RU	RU-KOS	85963		Костромская область	Kostroma Oblast	RU07	RUS.33_1
+RU	RU-KR	393980		Карелия	Karelia	RU19	RUS.26_1
+RU	RU-KRS	72223		Курская область	Kursk Oblast	RU08	RUS.37_1
+RU	RU-KYA	190090		Красноярский край	Krasnoyarsk Krai	RU69	RUS.35_1
+RU	RU-LEN	176095		Ленинградская область	Leningrad Oblast	RU25	RUS.38_1
+RU	RU-LIP	72169		Липецкая область	Lipetsk Oblast	RU09	RUS.39_1
+RU	RU-MAG	151228		Магаданская область	Magadan Oblast	RU80	RUS.40_1
+RU	RU-ME	115114	Марий Эл	Марий Эл	Mari El Republic	RU44	RUS.41_1
+RU	RU-MO	72196		Мордовия	Republic of Mordovia	RU45	RUS.42_1
+RU	RU-MOS	51490		Московская область	Moscow Oblast	RU10	
+RU	RU-MOW	102269		Москва	Moscow	RU18	
+RU	RU-MUR	2099216		Мурманская область	Murmansk Oblast	RU26	RUS.45_1
+RU	RU-NEN	274048		Ненецкий автономный округ	Nenets Autonomous Okrug	RU22	
+RU	RU-NGR	89331		Новгородская область	Novgorod Oblast	RU27	RUS.49_1
+RU	RU-NIZ	72195		Нижегородская область	Nizhny Novgorod Oblast	RU51	RUS.47_1
+RU	RU-NVS	140294	Новосібір облысы	Новосибирская область	Novosibirsk Oblast	RU72	RUS.50_1
+RU	RU-OMS	140292	Омбы облысы	Омская область	Omsk Oblast	RU73	RUS.51_1
+RU	RU-ORE	77669	Орынбор облысы	Оренбургская область	Orenburg Oblast	RU52	RUS.53_1
+RU	RU-ORL	72224		Орловская область	Oryol Oblast	RU11	RUS.52_1
+RU	RU-PER	115135		Пермский край	Perm Krai	RU49	RUS.55_1
+RU	RU-PNZ	72182		Пензенская область	Penza Oblast	RU53	RUS.54_1
+RU	RU-PRI	151225		Приморский край	Primorsky Krai	RU77	RUS.56_1
+RU	RU-PSK	155262		Псковская область	Pskov Oblast	RU28	RUS.57_1
+RU	RU-ROS	85606		Ростовская область	Rostov Oblast	RU35	RUS.58_1
+RU	RU-RYA	71950		Рязанская область	Ryazan Oblast	RU12	RUS.59_1
+RU	RU-SA	151234		Республика Саха (Якутия)	Sakha Republic	RU75	RUS.60_1
+RU	RU-SAK	394235		Сахалинская область	Sakhalin Oblast	RU81	RUS.61_1
+RU	RU-SAM	72194		Самарская область	Samara Oblast	RU54	RUS.62_1
+RU	RU-SAR	72193		Саратовская область	Saratov Oblast	RU55	RUS.63_1
+RU	RU-SE	110032		Северная Осетия — Алания	Republic of North Ossetia – Alania	RU40	RUS.48_1
+RU	RU-SMO	81996		Смоленская область	Smolensk Oblast	RU13	RUS.64_1
+RU	RU-SPE	337422		Санкт-Петербург	Saint Petersburg	RU29	RUS.14_1
+RU	RU-STA	108081		Ставропольский край	Stavropol Krai	RU42	RUS.65_1
+RU	RU-SVE	79379		Свердловская область	Sverdlovsk Oblast	RU58	RUS.66_1
+RU	RU-TA	79374		Татарстан	Tatarstan	RU46	RUS.68_1
+RU	RU-TAM	72180		Тамбовская область	Tambov Oblast	RU14	RUS.67_1
+RU	RU-TOM	140295		Томская область	Tomsk Oblast	RU74	RUS.69_1
+RU	RU-TUL	81993		Тульская область	Tula Oblast	RU16	RUS.70_1
+RU	RU-TVE	2095259		Тверская область	Tver Oblast	RU15	RUS.72_1
+RU	RU-TY	145195	Тыуа	Тыва	Tuva Republic	RU65	
+RU	RU-TYU	140291	Түмен облысы	Тюменская область	Tyumen Oblast	RU59	RUS.73_1
+RU	RU-UD	115134		Удмуртия	Udmurtia	RU47	RUS.74_1
+RU	RU-ULY	72192		Ульяновская область	Ulyanovsk Oblast	RU56	RUS.75_1
+RU	RU-VGG	77665		Волгоградская область	Volgograd Oblast	RU34	RUS.77_1
+RU	RU-VLA	72197		Владимирская область	Vladimir Oblast	RU03	RUS.76_1
+RU	RU-VLG	115106		Вологодская область	Vologda Oblast	RU23	RUS.78_1
+RU	RU-VOR	72181		Воронежская область	Voronezh Oblast	RU04	RUS.79_1
+RU	RU-YAN	191706		Ямало-Ненецкий автономный округ	Yamalo-Nenets Autonomous Okrug	RU61	
+RU	RU-YAR	81994		Ярославская область	Yaroslavl Oblast	RU17	RUS.81_1
+RU	RU-YEV	147167		Еврейская автономная область	Jewish Autonomous Oblast	RU82	RUS.82_1
+RU	RU-ZAB	145730		Забайкальский край	Zabaykalsky Krai	RU68	
+RW	RWA		Руанда	Руанда	Rwanda		
+RW	RW-01	1708283		Кигали	City of Kigali		
+RW	RW-02	171591		Восточная провинция	Eastern Province		
+RW	RW-03	1708298		Северная провинция	Northern Province		
+RW	RW-04	1708131		Западная провинция	Western Province		
+RW	RW-05	1707122		Южная провинция	Southern Province		
+SA	SAU		Сауд Арабиясы	Саудовская Аравия	Saudi Arabia		
+SA	SA-01	3678409		Эр-Рияд	Riyadh Region		
+SA	SA-02	3678639		Мекка	Makkah Region		
+SA	SA-03	3679869		Эль-Мадина	Medina Province		
+SA	SA-04	3667294		Восточный	Eastern Province		
+SA	SA-05	3679872		Эль-Касим	Al-Qassim Province		
+SA	SA-06	3676707		Хаиль	Ḥa'il Province		
+SA	SA-07	3679867		Табук	Tabuk Province		
+SA	SA-08	3673927		Эль-Худуд эш-Шамалийя	Northern Borders Province		
+SA	SA-09	3679903		Джизан	Jazan Province		
+SA	SA-10	3667317		Наджран	Najran Region		
+SA	SA-11	3679888		Эль-Баха	Al-Bahah Province		
+SA	SA-12	3842543		Эль-Джауф	Al Jawf Region		
+SA	SA-14	3678598		Асир	'Asir Province		
+SB	SLB		Соломон аралдары	Соломоновы о-ва	Solomon Islands		
+SB	SB-CE	2536258		Центральная провинция	Central Province		
+SB	SB-CH	2536259		Шуазель	Choiseul		
+SB	SB-CT	2536278		Хониара	Honiara		
+SB	SB-GU	11916914			Guadalcanal		
+SB	SB-IS	2536261		Исабель	Isabel		
+SB	SB-MK	2536262		Макира-Улава	Makira-Ulawa		
+SB	SB-ML	2536263		Малаита	Malaita		
+SB	SB-RB	2536264		Реннелл и Беллона	Rennell and Bellona		
+SB	SB-TE	2536265		Темоту	Temotu		
+SB	SB-WE	11916824		Западная провинция	Western		
+SC	SYC		Сейшель аралдары	Сейшельские о-ва	Seychelles		
+SC	SC-01	16514390			Anse Aux Pins		
+SC	SC-02	16514385			Anse Boileau		
+SC	SC-03	16514378			Anse Etoile		
+SC	SC-04	16514389			Au Cap		
+SC	SC-05	16514388			Anse Royale		
+SC	SC-06	16514386			Baie Lazare		
+SC	SC-07	16184683			Baie Sainte Anne Praslin		
+SC	SC-08	16514380			Beau Vallon		
+SC	SC-09	16514374			Bel Air		
+SC	SC-10	16514381			Bel Ombre		
+SC	SC-11	16514392			Cascade		
+SC	SC-12	16514379			Glacis		
+SC	SC-13	16514384			Grand Anse Mahe		
+SC	SC-14	16184686			Grand Anse Praslin		
+SC	SC-15	16184681			La Digue		
+SC	SC-16	16514377			English River		
+SC	SC-17	16514376			Mont Buxton		
+SC	SC-18	16514395			Mont Fleuri		
+SC	SC-19	16514394			Plaisance		
+SC	SC-20	16514391			Pointe La Rue		
+SC	SC-21	16514382			Port Glaud		
+SC	SC-22	16514375			Saint Louis		
+SC	SC-23	16514387			Takamaka		
+SC	SC-24	16514383			Les Mamelles		
+SC	SC-25	16514393			Roche Caiman		
+SC	SC-26	17349646			Ile Perseverance 1		
+SC	SC-27	17349645			Ile Perseverance 2		
+SD	SDN		Судан	Судан	Sudan		
+SD	SD-DC	3774671		Центральный Дарфур	Central Darfur		
+SD	SD-DE	3774670		Восточный Дарфур	East Darfur		
+SD	SD-DN	3774668		Северный Дарфур	North Darfur		
+SD	SD-DS	3774662		Южный Дарфур	South Darfur		
+SD	SD-DW	3774664		Западный Дарфур	West Darfur		
+SD	SD-GD	3774675		Гедареф	Al Qadarif State		
+SD	SD-GK	7329336		Западный Кордофан	West Kordufan		
+SD	SD-GZ	3774674		Эль-Гезира	Al Jazirah		
+SD	SD-KA	3774665		Кассала	Kassala State		
+SD	SD-KH	3774673		Хартум	Al Khartum State		
+SD	SD-KN	3774669		Северный Кордофан	North Kordufan		
+SD	SD-KS	3774663		Южный Кордофан	South Kordufan		
+SD	SD-NB	3774677		Голубой Нил	Blue Nile		
+SD	SD-NO	3774678		Северная провинция	Northern State		
+SD	SD-NR	3774666		Нил	River Nile State		
+SD	SD-NW	3774676		Белый Нил	White Nile		
+SD	SD-RS	3774672		Красное Море	Red Sea State		
+SD	SD-SI	3774667		Сеннар	Sennar State		
+SE	SWE		Швеция	Швеция	Sweden		
+SE	SE-AB	54391		Стокгольм	Stockholm County		SWE.15_1
+SE	SE-AC	52825		Вестерботтен	Västerbotten County		SWE.18_1
+SE	SE-BD	52824		Норрботтен	Norrbotten County		SWE.10_1
+SE	SE-C	54220		Уппсала	Uppsala County		SWE.16_1
+SE	SE-D	54386		Сёдерманланд	Södermanland County		SWE.14_1
+SE	SE-E	940675		Эстергётланд	Östergötland County		SWE.12_1
+SE	SE-F	54374		Йёнчёпинг	Jönköping County		SWE.7_1
+SE	SE-G	54412		Крунуберг	Kronoberg County		SWE.9_1
+SE	SE-H	54417		Кальмар	Kalmar County		SWE.8_1
+SE	SE-I	941530		Готланд	Gotland County		SWE.4_1
+SE	SE-K	54413		Блекинге	Blekinge County		SWE.1_1
+SE	SE-M	54409		Сконе	Skåne County		SWE.13_1
+SE	SE-N	54403		Халланд	Halland County		SWE.5_1
+SE	SE-O	54367		Вестра-Гёталанд	Västra Götaland County		SWE.21_1
+SE	SE-S	54223		Вермланд	Värmland County		SWE.17_1
+SE	SE-T	54222		Эребру	Örebro County		SWE.11_1
+SE	SE-U	54221		Вестманланд	Västmanland County		SWE.20_1
+SE	SE-W	52834		Даларна	Dalarna County		SWE.2_1
+SE	SE-X	52832		Евлеборг	Gävleborg County		SWE.3_1
+SE	SE-Y	52827		Вестерноррланд	Västernorrland County		SWE.19_1
+SE	SE-Z	52826		Емтланд	Jämtland County		SWE.6_1
+SI	SVN		Словения	Словения	Slovenia		
+SI	SI-001	1675824		Айдовшчина	Ajdovščina		
+SI	SI-002	1676362			Beltinci		
+SI	SI-003	1675660			Bled		
+SI	SI-004	1675775			Bohinj		
+SI	SI-005	1681540			Borovnica		
+SI	SI-006	1675776			Bovec		
+SI	SI-007	1675784			Brda		
+SI	SI-008	1675853			Brezovica		
+SI	SI-009	1685719			Brežice		
+SI	SI-010	1676376			Tišina		
+SI	SI-011	1676306			Celje		
+SI	SI-012	1675667			Cerklje na Gorenjskem		
+SI	SI-013	1681541			Cerknica		
+SI	SI-014	1675836			Cerkno		
+SI	SI-015	1685746			Črenšovci		
+SI	SI-016	1675624			Črna na Koroškem		
+SI	SI-017	1685747			Črnomelj		
+SI	SI-018	1676348			Destrnik		
+SI	SI-019	1675845			Divača		
+SI	SI-020	1681532			Dobrepolje		
+SI	SI-021	1675854			Dobrova-Polhov Gradec		
+SI	SI-022	1675871			Dol pri Ljubljani		
+SI	SI-023	1675866			Domžale		
+SI	SI-024	1676354			Dornava		
+SI	SI-025	1676290			Dravograd		
+SI	SI-026	1676349			Duplek		
+SI	SI-027	1675837			Gorenja vas-Poljane		
+SI	SI-028	1685721			Gorišnica		
+SI	SI-029	1676334			Gornja Radgona		
+SI	SI-030	1675881			Gornji Grad		
+SI	SI-031	1676390			Gornji Petrovci		
+SI	SI-032	1681533			Grosuplje		
+SI	SI-033	1676393			Šalovci		
+SI	SI-034	1681509			Hrastnik		
+SI	SI-035	541741			Hrpelje-Kozina		
+SI	SI-036	1675830			Idrija		
+SI	SI-037	1681534			Ig		
+SI	SI-038	541589			Ilirska Bistrica		
+SI	SI-039	1685686			Ivančna Gorica		
+SI	SI-040	541990			Izola / Isola		
+SI	SI-041	1675607			Jesenice		
+SI	SI-042	1676356			Juršinci		
+SI	SI-043	1675668			Kamnik		
+SI	SI-044	1675785			Kanal		
+SI	SI-045	1676318			Kidričevo		
+SI	SI-046	1675777			Kobarid		
+SI	SI-047	1676395			Kobilje		
+SI	SI-048	1685728			Kočevje		
+SI	SI-049	1675825		Комен	Komen		
+SI	SI-050	541958			Koper / Capodistria		
+SI	SI-051	1681499			Kozje		
+SI	SI-052	1675676			Kranj		
+SI	SI-053	1675593			Kranjska Gora		
+SI	SI-054	1685729			Krško		
+SI	SI-055	1676327			Kungota		
+SI	SI-056	1676392			Kuzma		
+SI	SI-057	1681496			Laško		
+SI	SI-058	1681544		Ленарт	Lenart		
+SI	SI-059	1676403			Lendava / Lendva		
+SI	SI-060	1681516			Litija		
+SI	SI-061	1675898		Любляна	Ljubljana		
+SI	SI-062	1675882			Ljubno		
+SI	SI-063	1685730			Ljutomer		
+SI	SI-064	1675846			Logatec		
+SI	SI-065	541539			Loška Dolina		
+SI	SI-066	541496			Loški Potok		
+SI	SI-067	1675883			Luče		
+SI	SI-068	1675872			Lukovica		
+SI	SI-069	1676319			Majšperk		
+SI	SI-070	1676328			Maribor		
+SI	SI-071	1675857			Medvode		
+SI	SI-072	1675867			Mengeš		
+SI	SI-073	1685733			Metlika		
+SI	SI-074	1675622			Mežica		
+SI	SI-075	1675826			Miren-Kostanjevica		
+SI	SI-076	1676308			Mislinja		
+SI	SI-077	1675873			Moravče		
+SI	SI-078	1676396			Moravske Toplice		
+SI	SI-079	1675887			Mozirje		
+SI	SI-080	1676363			Murska Sobota		
+SI	SI-081	1676293			Muta		
+SI	SI-082	1675677			Naklo		
+SI	SI-083	1675888			Nazarje		
+SI	SI-084	1675786		Нова-Горица	Nova Gorica		
+SI	SI-085	1685734			Novo mesto		
+SI	SI-086	1676364			Odranci		
+SI	SI-087	1685735			Ormož		
+SI	SI-088	1685736			Osilnica		
+SI	SI-089	1676329			Pesnica		
+SI	SI-090	541989			Piran / Pirano		
+SI	SI-091	1675847			Pivka		
+SI	SI-092	1685739			Podčetrtek		
+SI	SI-093	1676298			Podvelka		
+SI	SI-094	1675848			Postojna		
+SI	SI-095	1675669			Preddvor		
+SI	SI-096	1676350			Ptuj		
+SI	SI-097	1676373			Puconci		
+SI	SI-098	1676323			Rače-Fram		
+SI	SI-099	1681517			Radeče		
+SI	SI-100	1676335			Radenci		
+SI	SI-101	1676294			Radlje ob Dravi		
+SI	SI-102	1675662			Radovljica		
+SI	SI-103	1676292			Ravne na Koroškem		
+SI	SI-104	1681536			Ribnica		
+SI	SI-105	1676375			Rogašovci		
+SI	SI-106	1685742			Rogaška Slatina		
+SI	SI-107	1685741			Rogatec		
+SI	SI-108	1676300			Ruše		
+SI	SI-109	1681528			Semič		
+SI	SI-110	1681504			Sevnica		
+SI	SI-111	1675828			Sežana		
+SI	SI-112	1675900			Slovenj Gradec		
+SI	SI-113	1676313			Slovenska Bistrica		
+SI	SI-114	1676314		Словенске-Конице	Slovenske Konjice		
+SI	SI-115	1676324			Starše		
+SI	SI-116	1676359			Sveti Jurij ob Ščavnici		
+SI	SI-117	1675861			Šenčur		
+SI	SI-118	1676330			Šentilj		
+SI	SI-119	1685748			Šentjernej		
+SI	SI-120	1681490			Šentjur		
+SI	SI-121	1685749			Škocjan		
+SI	SI-122	1675858			Škofja Loka		
+SI	SI-123	1681535			Škofljica		
+SI	SI-124	1681491			Šmarje pri Jelšah		
+SI	SI-125	1675902			Šmartno ob Paki		
+SI	SI-126	1675890			Šoštanj		
+SI	SI-127	1681497			Štore		
+SI	SI-128	1675778			Tolmin		
+SI	SI-129	1681510			Trbovlje		
+SI	SI-130	1681522			Trebnje		
+SI	SI-131	1675608			Tržič		
+SI	SI-132	1676365			Turnišče		
+SI	SI-133	1675901			Velenje		
+SI	SI-134	1681538			Velike Lašče		
+SI	SI-135	1685744			Videm		
+SI	SI-136	1675831			Vipava		
+SI	SI-137	1676309			Vitanje		
+SI	SI-138	1675860			Vodice		
+SI	SI-139	1676310			Vojnik		
+SI	SI-140	1675849			Vrhnika		
+SI	SI-141	1676295			Vuzenica		
+SI	SI-142	1681511			Zagorje ob Savi		
+SI	SI-143	1685745			Zavrč		
+SI	SI-144	1676315			Zreče		
+SI	SI-146	1675838			Železniki		
+SI	SI-147	1681531			Žiri		
+SI	SI-148	1676342			Benedikt		
+SI	SI-149	1685718			Bistrica ob Sotli		
+SI	SI-150	1681539			Bloke		
+SI	SI-151	1675894			Braslovče		
+SI	SI-152	1676374			Cankova		
+SI	SI-153	1676358			Cerkvenjak		
+SI	SI-154	1681495			Dobje		
+SI	SI-155	1676307			Dobrna		
+SI	SI-156	1676394			Dobrovnik / Dobronak		
+SI	SI-157	1681527			Dolenjske Toplice		
+SI	SI-158	1676372			Grad		
+SI	SI-159	1676352			Hajdina		
+SI	SI-160	1676321			Hoče-Slivnica		
+SI	SI-161	1676391			Hodoš / Hodos		
+SI	SI-162	1675855			Horjul		
+SI	SI-163	1675621			Jezersko		
+SI	SI-164	1675859			Komenda		
+SI	SI-165	541301			Kostel		
+SI	SI-166	1676360			Križevci		
+SI	SI-167	1676297			Lovrenc na Pohorju		
+SI	SI-168	1676355			Markovci		
+SI	SI-169	1676322			Miklavž na Dravskem polju		
+SI	SI-170	1681520			Mirna Peč		
+SI	SI-171	1676312			Oplotnica		
+SI	SI-172	1685738			Podlehnik		
+SI	SI-173	1675899			Polzela		
+SI	SI-174	1675895			Prebold		
+SI	SI-175	1676291			Prevalje		
+SI	SI-176	1685740			Razkrižje		
+SI	SI-177	1676299			Ribnica na Pohorju		
+SI	SI-178	1676301			Selnica ob Dravi		
+SI	SI-179	1681537			Sodražica		
+SI	SI-180	1675623			Solčava		
+SI	SI-181	1676336			Sveta Ana		
+SI	SI-182	1676344			Sveti Andraž v Slovenskih goricah		
+SI	SI-183	1675787			Šempeter-Vrtojba		
+SI	SI-184	1675896			Tabor		
+SI	SI-185	1676351			Trnovska vas		
+SI	SI-186	1675868			Trzin		
+SI	SI-187	1676366			Velika Polana		
+SI	SI-188	1676361			Veržej		
+SI	SI-189	1675889			Vransko		
+SI	SI-190	1676311			Žalec		
+SI	SI-191	1685750			Žetale		
+SI	SI-192	1675609			Žirovnica		
+SI	SI-193	1681530			Žužemberk		
+SI	SI-194	1681518			Šmartno pri Litiji		
+SI	SI-195	1676333			Apače		
+SI	SI-196	1685720			Cirkulane		
+SI	SI-197	1685726			Kostanjevica na Krki		
+SI	SI-198	1676316			Makole		
+SI	SI-199	1681503			Mokronog-Trebelno		
+SI	SI-200	1676317			Poljčane		
+SI	SI-201	1675827			Renče-Vogrsko		
+SI	SI-202	1685743			Središče ob Dravi		
+SI	SI-203	1681529			Straža		
+SI	SI-204	1676343			Sveta Trojica v Slovenskih goricah		
+SI	SI-205	1676357			Sveti Tomaž		
+SI	SI-206	1681506			Šmarješke Toplice		
+SI	SI-207	1675661			Gorje		
+SI	SI-208	1675856			Log-Dragomer		
+SI	SI-209	1675884			Rečica ob Savinji		
+SI	SI-210	1676345			Sveti Jurij v Slovenskih goricah		
+SI	SI-211	1681505			Šentrupert		
+SI	SI-212	1681521			Mirna		
+SI	SI-213	5504660			Ankaran / Ancarano		
+SK	SVK		Словакия	Словакия	Slovakia		
+SK	SK-BC	388270		Банскобистрицкий край	Region of Banská Bystrica		SVK.1_1
+SK	SK-BL	388265		Братиславский край	Region of Bratislava		SVK.2_1
+SK	SK-KI	388272		Кошицкий край	Region of Košice		SVK.3_1
+SK	SK-NI	388268		Нитранский край	Region of Nitra		SVK.4_1
+SK	SK-PV	388271		Прешовский край	Region of Prešov		SVK.5_1
+SK	SK-TA	388266		Трнавский край	Region of Trnava		SVK.7_1
+SK	SK-TC	388267		Тренчинский край	Region of Trenčín		SVK.6_1
+SK	SK-ZI	388269		Жилинский край	Region of Žilina		SVK.8_1
+SL	SLE		Сьерра-Леоне	Сьерра-Леоне	Sierra Leone		
+SL	SL-E	3230988		Восточная провинция	Eastern Province		
+SL	SL-N	3230989		Северная провинция	Northern Province, Sierra Leone		
+SL	SL-NW	9636490			North West Province, Sierra Leone		
+SL	SL-S	3230990		Южная провинция	Southern Province, Sierra Leone		
+SL	SL-W	3242455		Западная область	Western Area		
+SM	SMR		Сан-Марино	Сан-Марино	San Marino		
+SM	SM-01	3012938			Acquaviva		
+SM	SM-02	3012940			Chiesanuova		
+SM	SM-03	3012941			Domagnano		
+SM	SM-04	3012942			Faetano		
+SM	SM-05	3012943			Fiorentino		
+SM	SM-06	3012939			Borgo Maggiore		
+SM	SM-07	3012945			Città di San Marino		
+SM	SM-08	3012944			Montegiardino		
+SM	SM-09	3012946			Serravalle		
+SN	SEN		Сенегал	Сенегал	Senegal		
+SN	SN-DB	2908186		область Диурбель	Diourbel Region		
+SN	SN-DK	2892079		область Дакар	Dakar Region		
+SN	SN-FK	2908218		область Фатик	Fatick Region		
+SN	SN-KA	3405262		область Кафрин	Kaffrine Region		
+SN	SN-KD	3405108		область Колда	Kolda Region		
+SN	SN-KE	2738475		область Кедугу	Kédougou Region		
+SN	SN-KL	3405263		область Каолак	Kaolack Region		
+SN	SN-LG	2908172		область Луга	Louga Region		
+SN	SN-MT	3405492		область Матам	Matam Region		
+SN	SN-SE	3405259		область Седиу	Sédhiou Region		
+SN	SN-SL	3046921		область Сен-Луи	Saint-Louis Region		
+SN	SN-TC	3405109		область Тамбакунда	Tambacounda Region		
+SN	SN-TH	2906477		область Тиес	Thiès Region		
+SN	SN-ZG	2909649		область Зигиншор	Ziguinchor Region		
+SO	SOM		Сомали	Сомали	Somalia		
+SO	SO-AW	1720051		Авдал	Awdal		
+SO	SO-BK	1720052		Баколь	Bakool		
+SO	SO-BN	1720053		Бенадир	Banaadir		
+SO	SO-BR	1720054		Бари	Bari		
+SO	SO-BY	1720055		Бей	Bay		
+SO	SO-GA	1720056		Галгудуд	Galgaduud		
+SO	SO-GE	1720057		Гедо	Gedo		
+SO	SO-HI	1720058		Хиран	Hiiraan		
+SO	SO-JD	1720061		Средняя Джубба	Middle Juba		
+SO	SO-JH	1720059		Нижняя Джубба	Lower Juba		
+SO	SO-MU	1720063		Мудуг	Mudug		
+SO	SO-NU	1720064		Нугал	Nugaal		
+SO	SO-SA	1720065		Санаг	Sanaag		
+SO	SO-SD	1720062		Средняя Шабелле	Middle Shebelle		
+SO	SO-SH	1720060		Нижняя Шабелле	Lower Shabelle		
+SO	SO-SO	1720066		Соль	Sool		
+SO	SO-TO	1720067		Тогдер	Togdheer		
+SO	SO-WO	1720068		Вокуй-Гальбид	Woqooyi Galbeed		
+SR	SUR		Суринам	Суринам	Suriname		
+SR	SR-BR	5740849			Brokopondo		
+SR	SR-CM	5740850			Commewijne		
+SR	SR-CR	5740851			Coronie		
+SR	SR-MA	5740852			Marowijne		
+SR	SR-NI	5740853			Nickerie		
+SR	SR-PM	5740855			Paramaribo		
+SR	SR-PR	5740854			Para		
+SR	SR-SA	5740856			Saramacca		
+SR	SR-SI	5740857			Sipaliwini		
+SR	SR-WA	5740858			Wanica		
+SS	SSD		Оңтүстік Судан	Южный Судан	South Sudan		
+SS	SS-BN	2190520		Северный Бахр-эль-Газаль	Northern Bahr el Ghazal		
+SS	SS-BW	2190484		Западный Бахр-эль-Газаль	Western Bahr el Ghazal State		
+SS	SS-EC	2190479		Центральная Экватория	Central Equatoria		
+SS	SS-EE	2190482		Восточная Экватория	Eastern Equatoria		
+SS	SS-EW	2190483		Западная Экватория	Western Equatoria		
+SS	SS-JG	2190481		Джонглий	Jonglei		
+SS	SS-LK	2190480		Озёрный	Lakes		
+SS	SS-NU	2190518		Верхний Нил	Upper Nile		
+SS	SS-UY	2190519		Эль-Вахда	Unity		
+SS	SS-WR	2190521		Вараб	Warrap		
+ST	STP		Сан-Томе және Принсипи	Сан-Томе и Принсипи	São Tomé & Príncipe		
+ST	ST-01	4680163			Água Grande		
+ST	ST-02	4779043			Cantagalo		
+ST	ST-03	4779080			Caué		
+ST	ST-04	4779079			Lembá		
+ST	ST-05	4778829			Lobata		
+ST	ST-06	4779033			Mé-Zóchi		
+ST	ST-P	4508349			Autonomous Region of Príncipe		
+SV	SLV		Сальвадор	Сальвадор	El Salvador		
+SV	SV-AH	3623374			Ahuachapán		
+SV	SV-CA	3624451			Cabañas		
+SV	SV-CH	3624440			Chalatenango		
+SV	SV-CU	3624439			Cuscatlán		
+SV	SV-LI	3624113			La Libertad		
+SV	SV-MO	3625421			Morazán		
+SV	SV-PA	3624477			La Paz		
+SV	SV-SA	3624100			Santa Ana		
+SV	SV-SM	3625408			San Miguel		
+SV	SV-SO	3624092			Sonsonate		
+SV	SV-SS	3624436			San Salvador		
+SV	SV-SV	3624468			San Vicente		
+SV	SV-UN	3625432			La Unión		
+SV	SV-US	3625389			Usulután		
+SY	SYR		Сирия	Сирия	Syria		
+SY	SY-DI	7328462		Дамаск	Damascus Governorate		
+SY	SY-DR	184886		Даръа о́бласть	Dar'a Governorate		
+SY	SY-DY	184867		Дейр-эз-Зор о́бласть	Deir ez-Zor Governorate		
+SY	SY-HA	184856		Аль-Хасака о́бласть	Al-Hasaka Governorate		
+SY	SY-HI	184877		Хомс о́бласть	Homs Governorate		
+SY	SY-HL	184879		Алеппо о́бласть	Aleppo Governorate		
+SY	SY-HM	184880		Хама о́бласть	Hama Governorate		
+SY	SY-ID	184881		Идлиб о́бласть	Idleb Governorate		
+SY	SY-LA	184883		Латакия о́бласть	Latakia Governorate		
+SY	SY-QU	184885		Аль-Кунaйтра о́бласть	Al-Quneitra Governorate		
+SY	SY-RA	184878		Aр-Ракка о́бласть	Ar-Raqqa Governorate		
+SY	SY-RD	184884		Риф-Дамаск о́бласть	Rif Dimashq Governorate		
+SY	SY-SU	184887		Aс-Сувейда о́бласть	As-Suweida Governorate		
+SY	SY-TA	184882		Тартус о́бласть	Tartus Governorate		
+SZ	SWZ		Эсватини	Эсватини	Eswatini		
+SZ	SZ-HH	1253055		Хохо	Hhohho Region		
+SZ	SZ-LU	1253040		Лубомбо	Lubombo		
+SZ	SZ-MA	1253032		Манзини	Manzini Region		
+SZ	SZ-SH	1253042		Шиселвени	Shiselweni		
+TD	TCD		Чад	Чад	Chad		
+TD	TD-BA	3106605		Батха	Batha		
+TD	TD-BG	3106619		Бахр-эль-Газаль	Bahr el Gazel		
+TD	TD-BO	2537744		Борку	Borkou		
+TD	TD-CB	3106626		Шари-Багирми	Chari-Baguirmi		
+TD	TD-EE	7016937		Эннеди	East Ennedi		
+TD	TD-EO	2537745		Эннеди	Ennedi-Ouest		
+TD	TD-GR	3106508		Гера	Guéra		
+TD	TD-HL	3106606		Хаджер-Ламис	Hadjer-Lamis		
+TD	TD-KA	3106623		Канем	Kanem		
+TD	TD-LC	3217119		Лак	Lac		
+TD	TD-LO	3218248		Западный Логон	Logone Occidental		
+TD	TD-LR	3218249		Восточный Логон	Logone Oriental		
+TD	TD-MA	3218250		Мандуль	Mandoul		
+TD	TD-MC	3218253		Среднее Шари	Moyen-Chari		
+TD	TD-ME	3218251		Восточное Майо-Кеби	Mayo-Kebbi Est		
+TD	TD-MO	3218252		Западное Майо-Кеби	Mayo-Kebbi Ouest		
+TD	TD-ND	3718330	Нджамена	Нджамена	N'Djamena		
+TD	TD-OD	3106500		Ваддай	Ouaddaï		
+TD	TD-SA	3106489		Саламат	Salamat		
+TD	TD-SI	3106495		Сила	Sila		
+TD	TD-TA	3218254		Танджиле	Tandjilé		
+TD	TD-TI	2537732		Тибести	Tibesti		
+TD	TD-WF	2537750		Вади-Фера	Wadi Fira		
+TG	TGO		Того	Того	Togo		
+TG	TG-C	3338091		Центральная область	Centrale Region		
+TG	TG-K	3338038		Кара	Kara Region		
+TG	TG-M	3338188		Приморская область	Maritime Region		
+TG	TG-P	3338185		Плато	Plateaux Region		
+TG	TG-S	402968		Саванн	Savanes Region		
+TH	THA		Таиланд	Таиланд	Thailand		
+TH	TH-10	92277	Бангкок	Бангкок	Bangkok		THA.3_1
+TH	TH-11	1908815		Самутпракан	Samut Prakan Province		THA.57_1
+TH	TH-12	1908796		Нонтхабури	Nonthaburi Province		THA.36_1
+TH	TH-13	1908797		Патхумтхани	Pathum Thani Province		THA.37_1
+TH	TH-14	1908806		Аюттхая	Phra Nakhon Si Ayutthaya Province		THA.46_1
+TH	TH-15	1908765		Ангтхонг	Ang Thong Province		THA.2_1
+TH	TH-16	1908784		Лопбури	Lop Buri Province		THA.22_1
+TH	TH-17	1908820		Сингбури	Sing Buri Province		THA.63_1
+TH	TH-18	1908768		Чайнат	Chai Nat Province		THA.7_1
+TH	TH-19	1908818		Сарабури	Saraburi Province		THA.60_1
+TH	TH-20	1908773		Чонбури	Chon Buri Province		THA.12_1
+TH	TH-21	1908812		Районг	Rayong Province		THA.53_1
+TH	TH-22	1908770		Чантхабури	Chanthaburi Province		THA.9_1
+TH	TH-23	1908829		Трат	Trat Province		THA.71_1
+TH	TH-24	1908767		Чаченгсау	Chachoengsao Province		THA.6_1
+TH	TH-25	1908808		Прачинбури	Prachin Buri Province		THA.49_1
+TH	TH-26	1908787		Накхоннайок	Nakhon Nayok Province		THA.26_1
+TH	TH-27	2934605		Сакэу	Sa Kaeo Province		THA.55_1
+TH	TH-30	1908790		Накхонратчасима	Nakhon Ratchasima Province		THA.29_1
+TH	TH-31	1908766		Бурирам	Buri Ram Province		THA.5_1
+TH	TH-32	1908826		Сурин	Surin Province		THA.68_1
+TH	TH-33	1908821		Сисакет	Si Sa Ket Province		THA.62_1
+TH	TH-34	1908830		Убонратчатхани	Ubon Ratchathani Province		THA.72_1
+TH	TH-35	1908873		Ясотхон	Yasothon Province		THA.77_1
+TH	TH-36	1908769		Чайяпхум	Chaiyaphum Province		THA.8_1
+TH	TH-37	2746948		Амнатчарен	Amnat Charoen Province		THA.1_1
+TH	TH-38	2934602		Бунгкан	Bueng Kan Province		THA.4_1
+TH	TH-39	1925819		Нонгбуалампху	Nong Bua Lam Phu Province		THA.34_1
+TH	TH-40	1908778		Кхонкэн	Khon Kaen Province		THA.17_1
+TH	TH-41	1908831		Удонтхани	Udon Thani Province		THA.73_1
+TH	TH-42	1908783		Лей	Loei Province		THA.21_1
+TH	TH-43	1908795		Нонгкхай	Nong Khai Province		THA.35_1
+TH	TH-44	1908786		Махасаракам	Maha Sarakham Province		THA.24_1
+TH	TH-45	1908813		Ройет	Roi Et Province		THA.54_1
+TH	TH-46	1908775		Каласин	Kalasin Province		THA.14_1
+TH	TH-47	1908814		Саконнакхон	Sakon Nakhon Province		THA.56_1
+TH	TH-48	1908789		Накхонпханом	Nakhon Phanom Province		THA.28_1
+TH	TH-49	2934603		Мукдахан	Mukdahan Province		THA.25_1
+TH	TH-50	1908771		Чиангмай	Chiang Mai Province		THA.10_1
+TH	TH-51	1908782		Лампхун	Lamphun Province		THA.20_1
+TH	TH-52	1908781		Лампанг	Lampang Province		THA.19_1
+TH	TH-53	1908832		Уттарадит	Uttaradit Province		THA.75_1
+TH	TH-54	1908807		Пхрэ	Phrae Province		THA.47_1
+TH	TH-55	1908793		Нан	Nan Province		THA.32_1
+TH	TH-56	1908801		Пхаяу	Phayao Province		THA.41_1
+TH	TH-57	1908772		Чианграй	Chiang Rai Province		THA.11_1
+TH	TH-58	1908785		Мэхонгсон	Mae Hong Son Province		THA.23_1
+TH	TH-60	1908791		Накхонсаван	Nakhon Sawan Province		THA.30_1
+TH	TH-61	2934606		Утхайтхани	Uthai Thani Province		THA.74_1
+TH	TH-62	1908776		Кампхэнгпхет	Kamphaeng Phet Province		THA.15_1
+TH	TH-63	1908827		Так	Tak Province		THA.69_1
+TH	TH-64	1908823		Сукхотхай	Sukhothai Province		THA.65_1
+TH	TH-65	1908805		Пхитсанулок	Phitsanulok Province		THA.45_1
+TH	TH-66	1908804		Пхичит	Phichit Province		THA.44_1
+TH	TH-67	1908802		Пхетчабун	Phetchabun Province		THA.42_1
+TH	TH-70	1908811		Ратчабури	Ratchaburi Province		THA.52_1
+TH	TH-71	1908777		Канчанабури	Kanchanaburi Province		THA.16_1
+TH	TH-72	1908824		Супханбури	Suphan Buri Province		THA.66_1
+TH	TH-73	1908788		Наконпатом	Nakhon Pathom Province		THA.27_1
+TH	TH-74	1908816		Самутсакхон	Samut Sakhon Province		THA.58_1
+TH	TH-75	1908817		Самутсонгкхрам	Samut Songkhram Province		THA.59_1
+TH	TH-76	1908803		Пхетчабури	Phetchaburi Province		THA.43_1
+TH	TH-77	1908809		Прачуапкхирикхан	Prachuap Khiri Khan Province		THA.50_1
+TH	TH-80	1908792		Накхонситхаммарат	Nakhon Si Thammarat Province		THA.31_1
+TH	TH-81	1908779		Краби	Krabi Province		THA.18_1
+TH	TH-82	1908799		Пхангнга	Phang-nga Province		THA.39_1
+TH	TH-83	2934604	Пхукет	Пхукет	Phuket Province		THA.48_1
+TH	TH-84	1908825		Сураттхани	Surat Thani Province		THA.67_1
+TH	TH-85	1908810		Ранонг	Ranong Province		THA.51_1
+TH	TH-86	1908774		Чумпхон	Chumphon Province		THA.13_1
+TH	TH-90	1908822		Сонгкхла	Songkhla Province		THA.64_1
+TH	TH-91	1908819		Сатун	Satun Province		THA.61_1
+TH	TH-92	1908828		Транг	Trang Province		THA.70_1
+TH	TH-93	1908800		Пхаттхалунг	Phatthalung Province		THA.40_1
+TH	TH-94	1908798		Паттани	Pattani Province		THA.38_1
+TH	TH-95	1908872		Яла	Yala Province		THA.76_1
+TH	TH-96	1908794		Наратхиват	Narathiwat Province		THA.33_1
+TJ	TJK		Тәжікстан	Таджикистан	Tajikistan		
+TJ	TJ-DU	7328360	Душанбе	Душанбе	Dushanbe		
+TJ	TJ-GB	3279614	Таулы Бадахшан автономиялы облысы	Горно-Бадахшанская автономная область	Gorno-Badakhshan Autonomous Region		
+TJ	TJ-KT	3279616		Хатлонская область	Khatlon Region		
+TJ	TJ-RA	3279615		Районы республиканского подчинения	Districts of Republican Subordination		
+TJ	TJ-SU	3279374		Согдийская область	Sughd Region		
+TL	TLS		Тимор-Лесте	Восточный Тимор	Timor-Leste		
+TL	TL-AL	4631017		Айлеу	Aileu		
+TL	TL-AN	4631018		Айнару	Ainaro		
+TL	TL-BA	4631019		Баукау	Baucau		
+TL	TL-BO	4631020		Бобонару	Bobonaro		
+TL	TL-CO	4631021		Кова-Лима	Cova Lima		
+TL	TL-DI	4631022			Dili		
+TL	TL-ER	4631023		Эрмера	Ermera		
+TL	TL-LA	4631024			Lautém		
+TL	TL-LI	4631025		Ликиса	Liquiçá		
+TL	TL-MF	4631028		Мануфахи	Manufahi		
+TL	TL-MT	4631027		Манатуту	Manatuto		
+TL	TL-OE	3725861		Окуси-Амбену	Oecussi-Ambeno		
+TL	TL-VI	4631029		Викеке	Viqueque		
+TM	TKM		Түрікменстан	Туркменистан	Turkmenistan		
+TM	TM-A	223031		Ахалский велаят	Ahal Province		
+TM	TM-B	223032	Балқан уәлаяты	Балканский велаят	Balkan Province		
+TM	TM-D	223028	Дашоғыз уәлаяты	Дашогузский велаят	Daşoguz Province		
+TM	TM-L	223029		Лебапский велаят	Lebap Province		
+TM	TM-M	223030	Мары уәлаяты	Марыйский велаят	Mary Province		
+TM	TM-S	7328329	Ашхабад	Ашхабад	Ashgabat		
+TN	TUN		Тунис	Тунис	Tunisia		
+TN	TN-11	1435835		Тунис	Tunis		
+TN	TN-12	1435830		Арьяна	Ariana		
+TN	TN-13	1435836		Бен-Арус (вилайет)	Ben Arous		
+TN	TN-14	1435828		Мануба (вилайет)	Manouba		
+TN	TN-21	1435825		Набуль (вилайет)	Nabeul		
+TN	TN-22	1435837		Загван (вилайет)	Zaghouan Governorate		
+TN	TN-23	1435827		Бизерта (вилайет)	Bizerte		
+TN	TN-31	1435833		Беджа (вилайет)	Béja		
+TN	TN-32	1435834		Джендуба (вилайет)	Jendouba		
+TN	TN-33	1435838		Эль-Кеф (вилайет)	Al Kaf		
+TN	TN-34	1435829		Сильяна	Siliana		
+TN	TN-41	1435832		Кайруан (вилайет)	Kairouan		
+TN	TN-42	1434949		Кассерин (вилайет)	Kasserine		
+TN	TN-43	1435831		Сиди-Бу-Зид (вилайет)	Sidi Bouzid		
+TN	TN-51	3152094		Сус (вилайет)	Sousse		
+TN	TN-52	1434954		Монастир (вилайет)	Monastir		
+TN	TN-53	1434955		Махдия (вилайет)	Mahdia		
+TN	TN-61	1434957		Сфакс (вилайет)	Sfax		
+TN	TN-71	1434951		Гафса (вилайет)	Gafsa		
+TN	TN-72	1435826		Таузар (вилайет)	Tozeur		
+TN	TN-73	1434950		Кебили (вилайет)	Kébili		
+TN	TN-81	1434956		Габес (вилайет)	Gabès		
+TN	TN-82	1434952		Меденин (вилайет)	Médenine		
+TN	TN-83	1434953		Татавин (вилайет)	Tataouine		
+TO	TON		Тонга	Тонга	Tonga		
+TO	TO-01	7247527			ʻEua		
+TO	TO-02	3772678			Haʻapai		
+TO	TO-03	3772679			Ongo Niua		
+TO	TO-04	3772680			Tongatapu		
+TO	TO-05	3772681			Vavaʻu		
+TR	TUR		Түркия	Турция	Türkiye		
+TR	TR-01	167216		Адана	Adana		TUR.1_1
+TR	TR-02	223141		Адыяман	Adıyaman		TUR.2_1
+TR	TR-03	223171		Афьонкарахисар	Afyonkarahisar		TUR.3_1
+TR	TR-04	186433		Агры	Ağrı		TUR.4_1
+TR	TR-05	223452		Амасья	Amasya		TUR.6_1
+TR	TR-06	223422		Анкара	Ankara		TUR.7_1
+TR	TR-07	223132		Анталья	Antalya		TUR.8_1
+TR	TR-08	223448		Артвин	Artvin		TUR.10_1
+TR	TR-09	223166		Айдын	Aydın		TUR.11_1
+TR	TR-10	223464		Балыкесир	Balıkesir		TUR.12_1
+TR	TR-11	223420		Биледжик	Bilecik		TUR.16_1
+TR	TR-12	223444		Бингёль	Bingöl		TUR.17_1
+TR	TR-13	223441		Битлис	Bitlis		TUR.18_1
+TR	TR-14	223461		Болу	Bolu		TUR.19_1
+TR	TR-15	2319368		Бурдур	Burdur		TUR.20_1
+TR	TR-16	223463		Бурса	Bursa		TUR.21_1
+TR	TR-17	223471		Чанаккале	Canakkale		TUR.22_1
+TR	TR-18	223454		Чанкыры	Çankırı		TUR.23_1
+TR	TR-19	223453		Чорум	Çorum		TUR.24_1
+TR	TR-20	223169		Денизли	Denizli		TUR.25_1
+TR	TR-21	223435		Диярбакыр	Diyarbakır		TUR.26_1
+TR	TR-22	223465		Эдирне	Edirne		TUR.28_1
+TR	TR-23	223443		Элязыг	Elazığ		TUR.29_1
+TR	TR-24	223445		Эрзинджан	Erzincan		TUR.30_1
+TR	TR-25	186432	Ерзурум	Эрзурум	Erzurum		TUR.31_1
+TR	TR-26	223421		Эскишехир	Eskişehir		TUR.32_1
+TR	TR-27	223139		Газиантеп	Gaziantep		TUR.33_1
+TR	TR-28	223449		Гиресун	Giresun		TUR.34_1
+TR	TR-29	223541		Гюмюшхане	Gümüşhane		TUR.35_1
+TR	TR-30	174742		Хаккяри	Hakkâri		TUR.36_1
+TR	TR-31	223122		Хатай	Hatay		TUR.37_1
+TR	TR-32	223134		Ыспарта	Isparta		TUR.39_1
+TR	TR-33	223131		Мерсин	Mersin		TUR.58_1
+TR	TR-34	223474		Стамбул	Istanbul		TUR.40_1
+TR	TR-35	223167		Измир	Izmir		TUR.41_1
+TR	TR-36	186431		Карс	Kars		TUR.45_1
+TR	TR-37	223456		Кастамону	Kastamonu		TUR.46_1
+TR	TR-38	154451		Кайсери	Kayseri		TUR.47_1
+TR	TR-39	223469		Кыркларели	Kırklareli		TUR.50_1
+TR	TR-40	154452		Кыршехир	Kırşehir		TUR.51_1
+TR	TR-41	223473		Коджаэли	Kocaeli		TUR.52_1
+TR	TR-42	223133		Конья	Konya		TUR.53_1
+TR	TR-43	223172		Кютахья	Kütahya		TUR.54_1
+TR	TR-44	223426		Малатья	Malatya		TUR.55_1
+TR	TR-45	223168		Маниса	Manisa		TUR.56_1
+TR	TR-46	223138		Кахраманмараш	Kahramanmaraş		TUR.42_1
+TR	TR-47	223436		Мардин	Mardin		TUR.57_1
+TR	TR-48	223136		Мугла	Muğla		TUR.59_1
+TR	TR-49	223440		Муш	Muş		TUR.60_1
+TR	TR-50	154449		Невшехир	Nevşehir		TUR.61_1
+TR	TR-51	154456		Нигде	Niğde		TUR.62_1
+TR	TR-52	223450		Орду	Ordu		TUR.63_1
+TR	TR-53	223542		Ризе	Rize		TUR.65_1
+TR	TR-54	223462		Сакарья	Sakarya		TUR.66_1
+TR	TR-55	223451		Самсун	Samsun		TUR.67_1
+TR	TR-56	223543		Сиирт	Siirt		TUR.69_1
+TR	TR-57	223457		Синоп	Sinop		TUR.70_1
+TR	TR-58	223425		Сивас	Sivas		TUR.72_1
+TR	TR-59	223470		Текирдаг	Tekirdağ		TUR.73_1
+TR	TR-60	223424	Токат	Токат	Tokat		TUR.74_1
+TR	TR-61	223447		Трабзон	Trabzon		TUR.75_1
+TR	TR-62	223537		Тунджели	Tunceli		TUR.76_1
+TR	TR-63	223434		Шанлыурфа	Şanlıurfa		TUR.68_1
+TR	TR-64	223170		Ушак	Uşak		TUR.77_1
+TR	TR-65	223442		Ван	Van		TUR.78_1
+TR	TR-66	154450	Йозгат	Йозгат	Yozgat		TUR.80_1
+TR	TR-67	223459		Зонгулдак	Zonguldak		TUR.81_1
+TR	TR-68	154454		Аксарай	Aksaray		TUR.5_1
+TR	TR-69	223446		Байбурт	Bayburt		TUR.15_1
+TR	TR-70	223137		Караман	Karaman		TUR.44_1
+TR	TR-71	223423		Кырыккале	Kırıkkale		TUR.49_1
+TR	TR-72	223437		Батман	Batman		TUR.14_1
+TR	TR-73	223438		Ширнак	Şırnak		TUR.71_1
+TR	TR-74	223458		Бартын	Bartın		TUR.13_1
+TR	TR-75	1251450		Ардахан	Ardahan		TUR.9_1
+TR	TR-76	186434		Ыгдыр	Iğdır		TUR.38_1
+TR	TR-77	223472		Ялова	Yalova		TUR.79_1
+TR	TR-78	223455		Карабюк	Karabük		TUR.43_1
+TR	TR-79	223140		Килис	Kilis		TUR.48_1
+TR	TR-80	167232		Османие	Osmaniye		TUR.64_1
+TR	TR-81	223460		Дюздже	Düzce		TUR.27_1
+TT	TTO		Тринидад және Тобаго	Тринидад и Тобаго	Trinidad & Tobago		
+TT	TT-ARI	11146288			Arima		
+TT	TT-CHA	7363641		Чагуанас	Chaguanas		
+TT	TT-CTT	7363415		Кува-Табаките-Тальпаро	Couva-Tabaquite-Talparo		
+TT	TT-DMN	7363636		Диего-Мартин	Diego Martin		
+TT	TT-MRC	7361804		Майяро-Рио Кларо	Mayaro-Rio Claro		
+TT	TT-PED	7363419		Пенал-Дебе	Penal-Debe		
+TT	TT-POS	7363637		Порт-оф-Спейн	Port of Spain		
+TT	TT-PRT	7361803		Принсес-Таун	Princes Town		
+TT	TT-PTF	7363418		Пойнт-Фортин	Point Fortin		
+TT	TT-SFO	7363416		Сан-Фернандо	San Fernando		
+TT	TT-SGE	7363640		Сангре-Гранде	Sangre Grande		
+TT	TT-SIP	7363417		Сипария	Siparia		
+TT	TT-SJL	7363638		Сан-Хуан-Лавентиль	San Juan-Laventille		
+TT	TT-TOB	5176041		Тобаго	Tobago		
+TT	TT-TUP	7363639		Тунапуна-Пиарко	Tunapuna-Piarco		
+TV	TUV		Тувалу	Тувалу	Tuvalu		
+TV	TV-FUN	3766660		Фунафути	Funafuti		
+TV	TV-NIT	3766586			Niutao		
+TV	TV-NKF	3766655			Nukufetau		
+TV	TV-NKL	3766670			Nukulaelae		
+TV	TV-NMA	3766584			Nanumea		
+TV	TV-NMG	3766583			Nanumanga		
+TV	TV-NUI	3766617			Nui		
+TV	TV-VAI	3766625			Vaitupu		
+TW	TWN		Тайвань	Тайвань	Taiwan		
+TW	TW-CHA	2917549		Чжанхуа	Changhua County		
+TW	TW-CYI	2790418		Цзяи	Chiayi		
+TW	TW-CYQ	2908173		Цзяи	Chiayi County		
+TW	TW-HSQ	2912613		Уезд Синьчжу	Hsinchu County		
+TW	TW-HSZ	2849488	Синьчжу	Синьчжу	Hsinchu		
+TW	TW-HUA	2921156		Хуалянь	Hualien County		
+TW	TW-ILA	2912630		Уезд Илань	Yilan County		
+TW	TW-KEE	1296154		Цзилун	Keelung		
+TW	TW-KHH	2127079		Гаосюн	Kaohsiung		
+TW	TW-KIN	3339695		Цзиньмэнь	Kinmen		
+TW	TW-LIE	3777249			Lienchiang County		
+TW	TW-MIA	2915592		Мяоли	Miaoli County		
+TW	TW-NAN	2497975		Наньтоу	Nantou County		
+TW	TW-NWT	1527220		Новый Тайбэй	New Taipei		
+TW	TW-PEN	3339738		Уезд Пэнху	Penghu		
+TW	TW-PIF	2775815		Пиндун	Pingtung County		
+TW	TW-TAO	2770986		Таоюань	Taoyuan City		
+TW	TW-TNN	2418506		Тайнань	Tainan		
+TW	TW-TPE	1293250	Тайбэй	Тайбэй	Taipei		
+TW	TW-TTT	2921155		Тайдун	Taitung County		
+TW	TW-TXG	2921154		Тайчжун	Taichung		
+TW	TW-YUN	2915930		Уезд Юньлинь	Yunlin County		
+TZ	TZA		Танзания	Танзания	Tanzania		
+TZ	TZ-01	1243810		Аруша	Arusha		
+TZ	TZ-02	7202037		Дар-эс-Салам	Dar es Salaam		
+TZ	TZ-03	1600852		Додома	Dodoma Region		
+TZ	TZ-04	1600802		Иринга	Iringa Region		
+TZ	TZ-05	1600767		Кагера	Kagera		
+TZ	TZ-06	1614021		Пемба Северная	North Pemba		
+TZ	TZ-07	1614022		Занзибар Северный	Zanzibar North		
+TZ	TZ-08	1600842		Кигома	Kigoma Region		
+TZ	TZ-09	1243795		Килиманджаро	Kilimanjaro		
+TZ	TZ-10	1614028		Пемба Южная	South Pemba		
+TZ	TZ-11	1614020		Занзибар Центрально-Южный	Zanzibar South & Central		
+TZ	TZ-12	1600807		Линди	Lindi Region		
+TZ	TZ-13	1243804		Мара	Mara Region		
+TZ	TZ-14	1600771		Мбея	Mbeya Region		
+TZ	TZ-15	1614023		Занзибар Западный	Zanzibar Urban/West		
+TZ	TZ-16	1600831		Морогоро	Morogoro Region		
+TZ	TZ-17	1600798		Мтвара	Mtwara Region		
+TZ	TZ-18	5712706		Мванза	Mwanza Region		
+TZ	TZ-19	1600824		Пвани	Pwani Region		
+TZ	TZ-20	1600839		Руква	Rukwa Region		
+TZ	TZ-21	1600825		Рувума	Ruvuma Region		
+TZ	TZ-22	5712716		Шиньянга	Shinyanga Region		
+TZ	TZ-23	1600775		Сингида	Singida Region		
+TZ	TZ-24	1600809		Табора	Tabora Region		
+TZ	TZ-25	1600844		Танга	Tanga Region		
+TZ	TZ-26	1243808		Маньяра	Manyara Region		
+TZ	TZ-27	3775212		Геита	Geita		
+TZ	TZ-28	3775100		Катави	Katavi Region		
+TZ	TZ-29	3775101		Нджомбе	Njombe Region		
+TZ	TZ-30	3775213		Симию	Simiyu		
+TZ	TZ-31	13015687			Songwe Region		
+UA	UKR		Украина	Украина	Ukraine		
+UA	UA-05	90726		Винницкая область	Vinnytsia Oblast		UKR.24_1
+UA	UA-07	71064		Волынская область	Volyn Oblast		UKR.25_1
+UA	UA-09	71971		Луганская область	Luhansk Oblast		UKR.15_1
+UA	UA-12	101746		Днепропетровская область	Dnipropetrovsk Oblast		UKR.5_1
+UA	UA-14	71973		Донецкая область	Donetsk Oblast		UKR.6_1
+UA	UA-18	71245		Житомирская область	Zhytomyr Oblast		UKR.27_1
+UA	UA-21	72489		Закарпатская область	Zakarpattia Oblast		UKR.23_1
+UA	UA-23	71980		Запорожская область	Zaporizhia Oblast		UKR.26_1
+UA	UA-26	72488		Ивано-Франковская область	Ivano-Frankivsk Oblast		UKR.7_1
+UA	UA-30	421866		Киев	Kyiv		UKR.12_1
+UA	UA-32	71248		Киевская область	Kyiv Oblast		UKR.11_1
+UA	UA-35	101859		Кировоградская область	Kirovohrad Oblast		UKR.13_1
+UA	UA-40	1574364		Севастополь	Sevastopol		UKR.20_1
+UA	UA-43	72639		Автономная Республика Крым	Autonomous Republic of Crimea		UKR.4_1
+UA	UA-46	72380		Львовская область	Lviv Oblast		UKR.14_1
+UA	UA-48	72635		Николаевская область	Mykolaiv Oblast		UKR.16_1
+UA	UA-51	72634		Одесская область	Odesa Oblast		UKR.17_1
+UA	UA-53	91294		Полтавская область	Poltava Oblast		UKR.18_1
+UA	UA-56	71236		Ровненская область	Rivne Oblast		UKR.19_1
+UA	UA-59	71250		Сумская область	Sumy Oblast		UKR.21_1
+UA	UA-61	72525		Тернопольская область	Ternopil Oblast		UKR.22_1
+UA	UA-63	71254		Харьковская область	Kharkiv Oblast		UKR.8_1
+UA	UA-65	71022		Херсонская область	Kherson Oblast		UKR.9_1
+UA	UA-68	90742		Хмельницкая область	Khmelnytskyi Oblast		UKR.10_1
+UA	UA-71	91278		Черкасская область	Cherkasy Oblast		UKR.1_1
+UA	UA-74	71249		Черниговская область	Chernihiv Oblast		UKR.2_1
+UA	UA-77	72526		Черновицкая область	Chernivtsi Oblast		UKR.3_1
+UG	UGA		Уганда	Уганда	Uganda		
+UG	UG-101	3501887			Kalangala		
+UG	UG-102	5457274			Kampala		
+UG	UG-103	3498002			Kiboga		
+UG	UG-104	3498105			Luweero		
+UG	UG-105	3498085			Masaka		
+UG	UG-106	3498096			Mpigi		
+UG	UG-107	3498014			Mubende		
+UG	UG-108	3501889			Mukono		
+UG	UG-109	3497981			Nakasongola		
+UG	UG-110	3501890			Rakai		
+UG	UG-111	3498015			Sembabule		
+UG	UG-112	3498104			Kayunga		
+UG	UG-113	3498106			Wakiso		
+UG	UG-114	3501898			Lyantonde		
+UG	UG-115	3498095			Mityana		
+UG	UG-116	3498004			Nakaseke		
+UG	UG-117	3498102			Buikwe		
+UG	UG-118	3498083			Bukomansimbi		
+UG	UG-119	3498093			Butambala		
+UG	UG-120	3501860			Buvuma		
+UG	UG-121	3498094			Gomba		
+UG	UG-122	3501888			Kalungu		
+UG	UG-123	3498003			Kyankwanzi		
+UG	UG-124	5457271			Lwengo		
+UG	UG-125	14690509			Kyotera		
+UG	UG-126	14670214			Kassanda		
+UG	UG-201	3498135			Bugiri		
+UG	UG-202	3501859			Busia		
+UG	UG-203	3498110			Iganga		
+UG	UG-204	3498111			Jinja		
+UG	UG-205	3498118			Kamuli		
+UG	UG-206	3501837			Kapchorwa		
+UG	UG-207	3497397			Katakwi		
+UG	UG-208	3498173			Kumi		
+UG	UG-209	3498160			Mbale		
+UG	UG-210	3498129			Pallisa		
+UG	UG-211	3497400			Soroti		
+UG	UG-212	3501864			Tororo		
+UG	UG-213	3497364			Kaberamaido		
+UG	UG-214	3501862			Mayuge		
+UG	UG-215	3498162			Sironko		
+UG	UG-216	3497424			Amuria		
+UG	UG-217	3498159			Budaka		
+UG	UG-218	3501974			Bududa		
+UG	UG-219	3498172			Bukedea		
+UG	UG-220	3501836			Bukwo		
+UG	UG-221	3498136			Butaleja		
+UG	UG-222	3498126			Kaliro		
+UG	UG-223	3501861			Manafwa		
+UG	UG-224	3498128			Namutumba		
+UG	UG-225	3498161			Bulambuli		
+UG	UG-226	3498117			Buyende		
+UG	UG-227	3498127			Kibuku		
+UG	UG-228	3501838			Kween		
+UG	UG-229	3498112			Luuka		
+UG	UG-230	3501863			Namayingo		
+UG	UG-231	3497398			Ngora		
+UG	UG-232	3497399			Serere		
+UG	UG-233	14684900			Butebo		
+UG	UG-234	14678219			Namisindwa		
+UG	UG-235	14685819			Bugweri		
+UG	UG-236	14676896			Kapelebyong		
+UG	UG-237	14684720			Kalaki		
+UG	UG-301	3501791			Adjumani		
+UG	UG-302	3497126			Apac		
+UG	UG-303	18488871			Arua		
+UG	UG-304	3497245			Gulu		
+UG	UG-305	3501820			Kitgum		
+UG	UG-306	3497438			Kotido		
+UG	UG-307	3497128			Lira		
+UG	UG-308	3501830			Moroto		
+UG	UG-309	3501824			Moyo		
+UG	UG-310	3501825			Nebbi		
+UG	UG-311	3498251			Nakapiripirit		
+UG	UG-312	3497167			Pader		
+UG	UG-313	3501826			Yumbe		
+UG	UG-314	3497425			Abim		
+UG	UG-315	3497388			Amolatar		
+UG	UG-316	3501792			Amuru		
+UG	UG-317	3497127			Dokolo		
+UG	UG-318	3501829			Kaabong		
+UG	UG-319	3501821			Koboko		
+UG	UG-320	3501823			Maracha		
+UG	UG-321	3497114			Oyam		
+UG	UG-322	3497165			Agago		
+UG	UG-323	3497363			Alebtong		
+UG	UG-324	3501835			Amudat		
+UG	UG-325	3490438			Kole		
+UG	UG-326	3501822			Lamwo		
+UG	UG-327	3497439			Napak		
+UG	UG-328	3497970			Nwoya		
+UG	UG-329	3497166			Otuke		
+UG	UG-330	3501827			Zombo		
+UG	UG-331	14692100			Omoro		
+UG	UG-332	14884040			Pakwach		
+UG	UG-333	14705445			Kwania		
+UG	UG-334	14685283			Nabilatuk		
+UG	UG-335	14694054			Karenga		
+UG	UG-336	14886209			Madi Okollo		
+UG	UG-337	14723461			Obongi		
+UG	UG-401	3501892			Bundibugyo		
+UG	UG-402	3498054			Bushenyi		
+UG	UG-403	3501926			Hoima		
+UG	UG-404	3501894			Kabale		
+UG	UG-405	3498021			Kabarole		
+UG	UG-406	3501895			Kasese		
+UG	UG-407	3498022			Kibaale		
+UG	UG-408	6489978			Kisoro		
+UG	UG-409	3497974			Masindi		
+UG	UG-410	3498063			Mbarara		
+UG	UG-411	3501899			Ntungamo		
+UG	UG-412	3501900			Rukungiri		
+UG	UG-413	6489998			Kamwenge		
+UG	UG-414	934530			Kanungu		
+UG	UG-415	3498023			Kyenjojo		
+UG	UG-416	3501794			Buliisa		
+UG	UG-417	6088794			Ibanda		
+UG	UG-418	3501893			Isingiro		
+UG	UG-419	3498012			Kiruhura		
+UG	UG-420	3498031			Buhweju		
+UG	UG-421	3497965			Kiryandongo		
+UG	UG-422	3498013			Kyegegwa		
+UG	UG-423	3498056			Mitooma		
+UG	UG-424	3498024			Ntoroko		
+UG	UG-425	3501896			Rubirizi		
+UG	UG-426	3498055			Sheema		
+UG	UG-427	14688763			Kagadi		
+UG	UG-428	14691649			Kakumiro		
+UG	UG-429	14702610			Rubanda		
+UG	UG-430	14678029			Bunyangabu		
+UG	UG-431	14694389			Rukiga		
+UG	UG-432	14691286			Kikuube		
+UG	UG-433	14695077			Kazo		
+UG	UG-434	14677876			Kitagwenda		
+UG	UG-435	14745089			Rwampara		
+UG	UG-r14693932	14693932			Fort Portal City		
+UG	UG-r14695999	14695999			Soroti City		
+UG	UG-r14698374	14698374			Mbale City		
+UG	UG-r14723415	14723415			Masaka City		
+UG	UG-r14723588	14723588			Mbarara City		
+UG	UG-r14723820	14723820			Entebbe City		
+UG	UG-r18488950	18488950			Hoima City		
+UG	UG-r18489006	18489006			Gulu City		
+UG	UG-r3501793	3501793			Terego		
+US	USA		Америка Құрама Штаттары	Соединенные Штаты	United States		
+US	US-AK	1116270		Аляска	Alaska	US02	USA.2_1
+US	US-AL	161950		Алабама	Alabama	US01	USA.1_1
+US	US-AR	161646		Арканзас	Arkansas	US05	USA.4_1
+US	US-AS	2177187	Америка Самоасы	Американское Самоа	American Samoa		
+US	US-AZ	162018		Аризона	Arizona	US04	USA.3_1
+US	US-CA	165475	Калифорния	Калифорния	California	US06	USA.5_1
+US	US-CO	161961		Колорадо	Colorado	US08	USA.6_1
+US	US-CT	165794		Коннектикут	Connecticut	US09	USA.7_1
+US	US-DC	162069		Округ Колумбия	District of Columbia	US11	USA.9_1
+US	US-DE	162110		Делавэр	Delaware	US10	USA.8_1
+US	US-FL	162050	Флорида	Флорида	Florida	US12	USA.10_1
+US	US-GA	161957		Джорджия	Georgia	US13	USA.11_1
+US	US-GU	306001		Гуам	Guam		
+US	US-HI	166563		Гавайи	Hawaii	US15	USA.12_1
+US	US-IA	161650		Айова	Iowa	US19	USA.16_1
+US	US-ID	162116		Айдахо	Idaho	US16	USA.13_1
+US	US-IL	122586		Иллинойс	Illinois	US17	USA.14_1
+US	US-IN	161816		Индиана	Indiana	US18	USA.15_1
+US	US-KS	161644		Канзас	Kansas	US20	USA.17_1
+US	US-KY	161655		Кентукки	Kentucky	US21	USA.18_1
+US	US-LA	224922		Луизиана	Louisiana	US22	USA.19_1
+US	US-MA	61315		Массачусетс	Massachusetts	US25	USA.22_1
+US	US-MD	162112		Мэриленд	Maryland	US24	USA.21_1
+US	US-ME	63512		Мэн	Maine	US23	USA.20_1
+US	US-MI	165789		Мичиган	Michigan	US26	USA.23_1
+US	US-MN	165471		Миннесота	Minnesota	US27	USA.24_1
+US	US-MO	161638		Миссури	Missouri	US29	USA.26_1
+US	US-MP	306004		Северные Марианские острова	Northern Mariana Islands		
+US	US-MS	161943		Миссисипи	Mississippi	US28	USA.25_1
+US	US-MT	162115		Монтана	Montana	US30	USA.27_1
+US	US-NC	224045		Северная Каролина	North Carolina	US37	USA.34_1
+US	US-ND	161653		Северная Дакота	North Dakota	US38	USA.35_1
+US	US-NE	161648		Небраска	Nebraska	US31	USA.28_1
+US	US-NH	67213		Нью-Гэмпшир	New Hampshire	US33	USA.30_1
+US	US-NJ	224951		Нью-Джерси	New Jersey	US34	USA.31_1
+US	US-NM	162014		Нью-Мексико	New Mexico	US35	USA.32_1
+US	US-NV	165473		Невада	Nevada	US32	USA.29_1
+US	US-NY	61320		Нью-Йорк	New York	US36	USA.33_1
+US	US-OH	162061		Огайо	Ohio	US39	USA.36_1
+US	US-OK	161645		Оклахома	Oklahoma	US40	USA.37_1
+US	US-OR	165476		Орегон	Oregon	US41	USA.38_1
+US	US-PA	162109		Пенсильвания	Pennsylvania	US42	USA.39_1
+US	US-PR	4422604		Пуэрто-Рико	Puerto Rico		
+US	US-RI	392915		Род-Айленд	Rhode Island	US44	USA.40_1
+US	US-SC	224040		Южная Каролина	South Carolina	US45	USA.41_1
+US	US-SD	161652		Южная Дакота	South Dakota	US46	USA.42_1
+US	US-TN	161838		Теннесси	Tennessee	US47	USA.43_1
+US	US-TX	114690		Техас	Texas	US48	USA.44_1
+US	US-UT	161993		Юта	Utah	US49	USA.45_1
+US	US-VA	224042		Виргиния	Virginia	US51	USA.47_1
+US	US-VI	286898		Американские Виргинские острова	United States Virgin Islands		
+US	US-VT	60759		Вермонт	Vermont	US50	USA.46_1
+US	US-WA	165479		Вашингтон	Washington	US53	USA.48_1
+US	US-WI	165466		Висконсин	Wisconsin	US55	USA.50_1
+US	US-WV	162068		Западная Виргиния	West Virginia	US54	USA.49_1
+US	US-WY	161991		Вайоминг	Wyoming	US56	USA.51_1
+UY	URY		Уругвай	Уругвай	Uruguay		
+UY	UY-AR	1617618		Артигас	Artigas		URY.1_1
+UY	UY-CA	1625171		Канелонес	Canelones		URY.2_1
+UY	UY-CL	1656175		Серро-Ларго	Cerro Largo		URY.3_1
+UY	UY-CO	1650769		Колония	Colonia		URY.4_1
+UY	UY-DU	1646018		Дурасно	Durazno		URY.5_1
+UY	UY-FD	1635164		Флорида	Florida		URY.7_1
+UY	UY-FS	1645684		Флорес	Flores		URY.6_1
+UY	UY-LA	1635124		Лавальеха	Lavalleja		URY.8_1
+UY	UY-MA	1635117		Мальдонадо	Maldonado		URY.9_1
+UY	UY-MO	1634207		Монтевидео	Montevideo		URY.10_1
+UY	UY-PA	1662387		Пайсанду	Paysandú		URY.11_1
+UY	UY-RN	1662476		Рио-Негро	Río Negro		URY.12_1
+UY	UY-RO	1653142		Роча	Rocha		URY.14_1
+UY	UY-RV	1627812		Ривера	Rivera		URY.13_1
+UY	UY-SA	1614733		Сальто	Salto		URY.15_1
+UY	UY-SJ	1635189		Сан-Хосе	San José		URY.16_1
+UY	UY-SO	1646600		Сорьяно	Soriano		URY.17_1
+UY	UY-TA	1662265		Такуарембо	Tacuarembó		URY.18_1
+UY	UY-TT	1640982		Трейнта-и-Трес	Treinta y Tres		URY.19_1
+UZ	UZB		Өзбекстан	Узбекистан	Uzbekistan		
+UZ	UZ-AN	178016	Әндіжан облысы	Андижанская область	Andijan Region		UZB.1_1
+UZ	UZ-BU	1670973	Бұхара облысы	Бухарская область	Bukhara Region		
+UZ	UZ-FA	178018		Ферганская область	Fergana Region		UZB.3_1
+UZ	UZ-JI	196254		Джизакская область	Jizzakh Region		UZB.4_1
+UZ	UZ-NG	178017	Наманған облысы	Наманганская область	Namangan Region		UZB.8_1
+UZ	UZ-NW	196246	Науаи облысы	Навоийская область	Navoiy Region		UZB.9_1
+UZ	UZ-QA	1670974		Кашкадарьинская область	Qashqadaryo Region		UZB.6_1
+UZ	UZ-SA	196249	Самарқан облысы	Самаркандская область	Samarqand Region		UZB.10_1
+UZ	UZ-SI	196253	Сырдария облысы	Сырдарьинская область	Sirdaryo Region		UZB.11_1
+UZ	UZ-SU	196248		Сурхандарьинская область	Surxondaryo Region		UZB.12_1
+UZ	UZ-TK	2216724	Ташкент	Ташкент	Tashkent		UZB.14_1
+UZ	UZ-TO	196251		Ташкентская область	Tashkent Region		UZB.13_1
+UZ	UZ-XO	196242	Хорезм облысы	Хорезмская область	Xorazm Region		UZB.7_1
+VC	VCT		Сент-Винсент және Гренадин аралдары	Сент-Винсент и Гренадины	St. Vincent & Grenadines		
+VC	VC-01	4016640			Charlotte		
+VC	VC-02	4016641			Saint Andrew		
+VC	VC-03	4016642			Saint David		
+VC	VC-04	4016643			Saint George		
+VC	VC-05	4016644			Saint Patrick		
+VC	VC-06	4016680			Grenadines		
+VE	VEN		Венесуэла	Венесуэла	Venezuela		
+VE	VE-A	2444378			Capital District		
+VE	VE-B	2267150		Ансоатеги	Anzoategui State		
+VE	VE-C	3395162		Апуре	Apure State		
+VE	VE-D	272746			Aragua State		
+VE	VE-E	3763132			Barinas State		
+VE	VE-F	2269155		Боливар	Bolivar State		
+VE	VE-G	272745			Carabobo State		
+VE	VE-H	272662			Cojedes State		
+VE	VE-I	2269792			Falcon State		
+VE	VE-J	272663		Гуарико	Guarico State		
+VE	VE-K	272744			Lara State		
+VE	VE-L	272635			Merida State		
+VE	VE-M	272673			Miranda State		
+VE	VE-N	272670		Монагас	Monagas State		
+VE	VE-O	2269770			Nueva Esparta State		
+VE	VE-P	272661		Португеса	Portuguesa State		
+VE	VE-R	272671			Sucre State		
+VE	VE-S	272633			Tachira State		
+VE	VE-T	272634			Trujillo State		
+VE	VE-U	272743			Yaracuy State		
+VE	VE-V	272632			Zulia State		
+VE	VE-W	3399075			Federal Dependencies		
+VE	VE-X	2442704			Vargas State		
+VE	VE-Y	272669		Дельта-Амакуро	Delta Amacuro State		
+VE	VE-Z	2269815		Амасонас	Amazonas State		
+VN	VNM		Вьетнам	Вьетнам	Vietnam		
+VN	VN-01	1903322		провинция Лайтяу	Lai Châu Province		
+VN	VN-02	1903400		провинция Лаокай	Lào Cai Province		
+VN	VN-04	1844412		Каобанг	Cao Bằng Province		
+VN	VN-05	1903291			Sơn La Province		
+VN	VN-07	1903418			Tuyên Quang Province		
+VN	VN-09	5522596		Лангшон	Lạng Sơn Province		
+VN	VN-13	1902947		Город Куанг Нинь	Quang Ninh City		
+VN	VN-18	1900963		Ниньбинь	Ninh Bình Province		
+VN	VN-21	1898590		Тханьхоа	Thanh Hóa Province		
+VN	VN-22	1898509		Нге Ан	Nghệ An Province		
+VN	VN-23	1898458		Хатинь	Hà Tĩnh Province		
+VN	VN-25	1895630		Куангчи	Quảng Trị Province		
+VN	VN-26	1891483		Хюэ	Huế		
+VN	VN-29	1890793		Куангнгай	Quảng Ngãi Province		
+VN	VN-30	1884018		Зялай	Gia Lai Province		
+VN	VN-33	1884034		провинция Даклак	Đắk Lắk Province		
+VN	VN-34	1887959		провинция Кханьхоа	Khánh Hòa Province		
+VN	VN-35	1885367		Ламдонг	Lâm Đồng Province		
+VN	VN-37	1898961		Тэйнинь	Tây Ninh Province		
+VN	VN-39	1904421			Đồng Nai		
+VN	VN-44	1875748			An Giang Province		
+VN	VN-45	1875866		Донгтхап	Đồng Tháp Province		
+VN	VN-49	1875887		Виньлонг	Vĩnh Long Province		
+VN	VN-56	1902690		Город Бакнинь	Bắc Ninh City		
+VN	VN-59	1873490		Камау	Cà Mau Province		
+VN	VN-66	1901032		Хынгйен	Hưng Yên Province		
+VN	VN-68	1902930			Phú Thọ Province		
+VN	VN-69	1902967		Тхайнгуен	Thái Nguyên Province		
+VN	VN-71	1903340		провинция Дьенбьен	Điện Biên Province		
+VN	VN-CT	1874283		Кантхо	Cần Thơ		
+VN	VN-DN	1891418			Đà Nẵng		
+VN	VN-HN	1903516	Ханой	Ханой	Hà Nội		
+VN	VN-HP	1902682		Хайфон	Hải Phòng		
+VN	VN-SG	1973756		Хошимин	Ho Chi Minh City		
+VU	VUT		Вануату	Вануату	Vanuatu		
+VU	VU-MAP	3765629			Malampa		
+VU	VU-PAM	3765606			Penama		
+VU	VU-SAM	3765591			Sanma		
+VU	VU-SEE	3765630			Shefa Province		
+VU	VU-TAE	3765631			Tafea		
+VU	VU-TOB	3765596			Torba		
+WS	WSM		Самоа	Самоа	Samoa		
+WS	WS-AA	13285809			Aʻana		
+WS	WS-AL	13285778			Aiga-i-le-Tai		
+WS	WS-AT	13285780			Ātua		
+WS	WS-FA	13285392			Faʻasaleleaga		
+WS	WS-GE	13285430			Gagaʻemauga		
+WS	WS-GI	13285429			Gagaʻifomauga		
+WS	WS-PA	13285391			Palauli		
+WS	WS-SA	13285390			Satupaʻitea		
+WS	WS-TU	13285808			Tuamasaga		
+WS	WS-VF	13285779			Vaʻa-o-Fonoti		
+WS	WS-VS	13285389			Vaisigano		
+YE	YEM		Йемен	Йемен	Yemen		
+YE	YE-AB	383898		Абьян	Abyan Governorate		
+YE	YE-AD	383893		Аден	Aden Governorate		
+YE	YE-AM	383907		Амран	'Amran Governorate		
+YE	YE-BA	383901		Эль-Бейда	Al Bayda' Governorate		
+YE	YE-DA	383902		Эд-Дали	Ad Dali' Governorate		
+YE	YE-DH	383906		Дамар	Dhamar Governorate		
+YE	YE-HD	383897		Хадрамаут	Hadramaut Governorate		
+YE	YE-HJ	383905		Хадджа	Hajjah Governorate		
+YE	YE-HU	383894		Ходейда	Al Hudaydah Governorate		
+YE	YE-IB	383900		Ибб	Ibb Governorate		
+YE	YE-JA	383899		Эль-Джауф	Al Jawf Governorate		
+YE	YE-LA	383892		Лахдж	Lahij Governorate		
+YE	YE-MA	383909		Мариб	Marib Governorate		
+YE	YE-MR	383908		Эль-Махра	Al Mahrah Governorate		
+YE	YE-MW	383903		Махвит	Al Mahwit Governorate		
+YE	YE-RA	383910		Райма	Raymah Governorate		
+YE	YE-SA	8894341	Сана (қала)	Сана	Amanat Al Asimah		
+YE	YE-SD	383904		Саада	Sa'dah Governorate		
+YE	YE-SH	383896		Шабва	Shabwah Governorate		
+YE	YE-SN	383891		Сана	Sana'a Governorate		
+YE	YE-SU	5486640			Socotra Governorate		
+YE	YE-TA	383895		Таиз	Ta'izz Governorate		
+ZA	ZAF		Оңтүстік Африка	Южно-Африканская Республика	South Africa		
+ZA	ZA-EC	88574		Восточно-Капская провинция	Eastern Cape	ZA01	ZAF.1_1
+ZA	ZA-FS	92417		Фри-Стейт	Free State	ZA02	ZAF.2_1
+ZA	ZA-GP	349344			Gauteng	ZA03	ZAF.3_1
+ZA	ZA-KZN	349390		Квазулу-Наталь	KwaZulu-Natal	ZA04	ZAF.4_1
+ZA	ZA-LP	349547		Лимпопо	Limpopo	ZA05	ZAF.5_1
+ZA	ZA-MP	349556		Мпумаланга	Mpumalanga	ZA06	ZAF.6_1
+ZA	ZA-NC	86720		Северо-Капская провинция	Northern Cape	ZA07	ZAF.8_1
+ZA	ZA-NW	349519		Северо-Западная провинция	North West	ZA08	ZAF.7_1
+ZA	ZA-WC	80501		Западно-Капская провинция	Western Cape	ZA09	ZAF.9_1
+ZM	ZMB		Замбия	Замбия	Zambia		
+ZM	ZM-01	318852		Западная провинция	Western Province		
+ZM	ZM-02	318861		Центральная провинция	Central Province		
+ZM	ZM-03	318865			Eastern Province		
+ZM	ZM-04	318866		Луапула (провинция)	Luapula Province		
+ZM	ZM-05	318862		Северная провинция	Northern Province		
+ZM	ZM-06	318859		Северо-Западная провинция	North-Western Province		
+ZM	ZM-07	318863		Южная провинция	Southern Province		
+ZM	ZM-08	318860		Коппербелт	Copperbelt Province		
+ZM	ZM-09	318864		Лусака (провинция)	Lusaka Province		
+ZM	ZM-10	3668334		Мучинга (провинция)	Muchinga Province		
+ZW	ZWE		Зимбабве	Зимбабве	Zimbabwe		
+ZW	ZW-BU	3337019		Булавайо	Bulawayo Province		
+ZW	ZW-HA	318467	Хараре	Хараре	Harare		
+ZW	ZW-MA	3336975		Маникаленд	Manicaland Province		
+ZW	ZW-MC	3336976		Центральный Машоналенд	Mashonaland Central Province		
+ZW	ZW-ME	3336977		Восточный Машоналенд	Mashonaland East Province		
+ZW	ZW-MI	3336982		Мидлендс	Midlands Province		
+ZW	ZW-MN	3336980		Северный Матабелеленд	Matabeleland North Province		
+ZW	ZW-MS	3336981		Южный Матабелеленд	Matabeleland South Province		
+ZW	ZW-MV	3336979		Масвинго (провинция)	Masvingo Province		
+ZW	ZW-MW	3336978		Западный Машоналенд	Mashonaland West Province		

@@ -1,0 +1,24 @@
+# The air-gapped server:
+#   kubectl apply -k deployments/kubernetes/server
+# The image is loaded on every node from the delivery and is never pulled. With
+# a registry of your own set newName here and use ../on-premise, or change
+# imagePullPolicy in server.yaml; see docs/INSTALL.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps
+resources:
+  - namespace.yaml
+  - server.yaml
+  - network.yaml
+images:
+  - name: jafari-maps
+    newTag: 1.0.0
+configMapGenerator:
+  - name: jafari-maps
+    literals:
+      - JMAPS_MODE=air-gapped
+      # The address in the browser; without it signing in behind an Ingress
+      # with TLS does not work.
+      - JMAPS_PUBLIC_URL=
+      # Addresses of the Ingress controller.
+      - JMAPS_TRUSTED_PROXIES=

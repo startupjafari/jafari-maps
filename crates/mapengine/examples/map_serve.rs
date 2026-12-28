@@ -1,10 +1,13 @@
 //! A tiny tile server for checking the SDK in a browser without Jafari Maps
 //! Server. For local development only.
 //!
-//! map_serve TILES.jgf ROOT PORT
+//! map_serve TILES.jgf ROOT PORT [TERRAIN.jgf]
+//!
+//! Files of the polar frames of another body, `TILES-north.jgf` and so on, are
+//! served for `?frame=north` when they are there.
 
 use geocore::TileId;
-use geoformat::{Container, FileKind, tile};
+use geoformat::{Container, FileKind, raster, tile};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -37,8 +40,7 @@ fn file(root: &Path, path: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((std::fs::read(full).ok()?, kind))
 }
 
-fn serve(s: TcpStream, tiles: &Container, root: &Path) -> std::io::Result<()> {
-    let blobs = tiles.blobs(tile::BLOBS).map_err(std::io::Error::other)?;
+fn serve(s: TcpStream, tiles: &Frames, terrain: &Frames, root: &Path) -> std::io::Result<()> {
     let mut out = s.try_clone()?;
     let mut input = BufReader::new(s);
     loop {
@@ -52,14 +54,23 @@ fn serve(s: TcpStream, tiles: &Container, root: &Path) -> std::io::Result<()> {
                 break;
             }
         }
-        let path = line
-            .split(' ')
-            .nth(1)
-            .unwrap_or("/")
-            .split('?')
-            .next()
-            .unwrap_or("/");
-        if let Some(rest) = path.strip_prefix("/api/v1/tiles/") {
+        let path = line.split(' ').nth(1).unwrap_or("/");
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let frame = match query {
+            "frame=north" => 1,
+            "frame=south" => 2,
+            _ => 0,
+        };
+        let api = path.strip_prefix("/api/v1/").and_then(|p| {
+            let (kind, rest) = p.split_once('/')?;
+            match kind {
+                "tiles" => Some((tiles[frame].as_ref()?, tile::BLOBS, rest)),
+                "terrain" => Some((terrain[frame].as_ref()?, raster::BLOBS, rest)),
+                _ => None,
+            }
+        });
+        if let Some((from, section, rest)) = api {
+            let blobs = from.blobs(section).map_err(std::io::Error::other)?;
             let n: Vec<u32> = rest
                 .split('/')
                 .skip(2)
@@ -82,17 +93,34 @@ fn serve(s: TcpStream, tiles: &Container, root: &Path) -> std::io::Result<()> {
     }
 }
 
+/// In the order main, north, south.
+type Frames = [Option<Container>; 3];
+
+fn open(path: &str, kind: FileKind) -> Frames {
+    ["", "-north", "-south"].map(|frame| {
+        let file = path.replace(".jgf", &format!("{frame}.jgf"));
+        if !frame.is_empty() && (file == path || !Path::new(&file).exists()) {
+            return None;
+        }
+        Some(Container::open(file.as_ref(), kind).expect("a file of tiles"))
+    })
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let tiles = Arc::new(Container::open(a[0].as_ref(), FileKind::Tiles).expect("tiles.jgf"));
+    let tiles = Arc::new(open(&a[0], FileKind::Tiles));
+    let terrain = Arc::new(
+        a.get(3)
+            .map_or([None, None, None], |p| open(p, FileKind::Raster)),
+    );
     let root: PathBuf = Path::new(&a[1]).canonicalize().expect("a directory");
     let port: u16 = a[2].parse().expect("a port");
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("a free port");
     println!("http://127.0.0.1:{port}/");
     for s in listener.incoming().flatten() {
-        let (tiles, root) = (tiles.clone(), root.clone());
+        let (tiles, terrain, root) = (tiles.clone(), terrain.clone(), root.clone());
         std::thread::spawn(move || {
-            let _ = serve(s, &tiles, &root);
+            let _ = serve(s, &tiles, &terrain, &root);
         });
     }
 }

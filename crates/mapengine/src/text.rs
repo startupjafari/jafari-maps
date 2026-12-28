@@ -238,6 +238,34 @@ mod tests {
     }
 
     #[test]
+    fn latin_names_of_the_world_are_drawn() {
+        let mut f = Fonts::default();
+        for t in [
+            "Cần Thơ",
+            "Huế",
+            "Đà Nẵng",
+            "Buôn Ma Thuột",
+            "Oʻzbekiston",
+            "Hawaiʻi",
+            "Ḩalab",
+            "Ƙofar Ɗan Ɓarno",
+            "Tromsø",
+            "Kraków",
+            "București",
+        ] {
+            assert!(f.can_draw(t), "{t}");
+            for t in [t.to_owned(), t.to_uppercase()] {
+                for w in [Weight::Medium, Weight::SemiBold] {
+                    let s = f.shape(&t, w, 0.0);
+                    let letters = t.chars().filter(|c| *c != ' ').count();
+                    assert_eq!(s.glyphs.len(), letters, "{t}");
+                    assert!(s.glyphs.iter().all(|g| f.draw(g.0).is_some()), "{t}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn complex_scripts_are_refused() {
         let f = Fonts::default();
         for t in ["قازاقستان", "阿拉木图", "ไทย"] {
@@ -279,7 +307,9 @@ mod tests {
             }
         }
         assert!(!a.restarted);
-        while a.allocate([40, 40]).is_some() {}
+        for side in (4..60).rev() {
+            while a.allocate([side, side]).is_some() {}
+        }
         a.sprite(&f, Symbol::Glyph(0, 501));
         assert!(a.restarted);
     }

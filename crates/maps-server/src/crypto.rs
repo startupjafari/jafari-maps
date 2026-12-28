@@ -199,6 +199,40 @@ impl Keyring {
     }
 }
 
+/// A key of its own for many small values, kept sealed by the [`Keyring`]:
+/// without it they are gone, and with new master keys only it is sealed again.
+pub struct DataKey(XChaCha20Poly1305);
+
+impl DataKey {
+    pub fn random() -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(random())
+    }
+
+    pub fn new(raw: &[u8]) -> anyhow::Result<Self> {
+        let raw = Zeroizing::new(<[u8; 32]>::try_from(raw).context("damaged data key")?);
+        Ok(Self(XChaCha20Poly1305::new(&(*raw).into())))
+    }
+
+    /// `row` ties the value to its place, like the context of a [`Keyring`].
+    pub fn seal(&self, row: &[u8], plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let nonce: [u8; 24] = random();
+        let payload = Payload {
+            msg: plain,
+            aad: row,
+        };
+        let ct = self.0.encrypt(&XNonce::from(nonce), payload);
+        let ct = ct.map_err(|_| anyhow::anyhow!("encryption failed"))?;
+        Ok([&nonce[..], &ct].concat())
+    }
+
+    pub fn open(&self, row: &[u8], sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let (nonce, msg) = sealed.split_first_chunk::<24>().context("too short")?;
+        let payload = Payload { msg, aad: row };
+        let plain = self.0.decrypt(&XNonce::from(*nonce), payload);
+        plain.map_err(|_| anyhow::anyhow!("decryption failed: wrong key or damaged data"))
+    }
+}
+
 #[cfg(unix)]
 fn warn_if_readable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;

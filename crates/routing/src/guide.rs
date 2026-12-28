@@ -3,9 +3,9 @@
 //! A manoeuvre is reported only where a driver has a choice; bends, side
 //! yards and changes of road attributes are passed in silence.
 
-use crate::cost::{CAR, FOOT};
+use crate::cost::{FOOT, motor};
 use crate::format::{Damaged, Seg, class, flag};
-use crate::phrases::{Lang, Phrase, instruction};
+use crate::phrases::{Kind, Lang, Phrase, instruction};
 use crate::route::{Engine, Maneuver, Modifier, Step, round};
 use geocore::{Coord, geodesy};
 
@@ -44,7 +44,11 @@ struct Event {
     angle: f64,
     /// The piece that names the road, if not `at`.
     named: usize,
+    kind: Kind,
 }
+
+/// What to say, with the angle of the turn.
+type Said = (Maneuver, Modifier, f64, Kind);
 
 fn bend(angle: f64) -> Modifier {
     let a = angle.abs();
@@ -76,16 +80,25 @@ impl Engine<'_> {
     }
 
     /// What to say at the junction between two pieces, if anything.
-    fn decide(&self, a: u32, b: u32) -> Result<Option<(Maneuver, Modifier, f64)>, Damaged> {
+    fn decide(&self, a: u32, b: u32) -> Result<Option<Said>, Damaged> {
         let angle = self.view.angle(a, b)?;
         if b == a ^ 1 {
-            return Ok(Some((Maneuver::Uturn, Modifier::Left, 180.0)));
+            return Ok(Some((Maneuver::Uturn, Modifier::Left, 180.0, Kind::Plain)));
         }
-        let (sa, sb) = (self.view.seg(a)?, self.view.seg(b)?);
+        let (sa, sb) = (&self.view.seg(a)?, &self.view.seg(b)?);
+        let ferry = |s: &Seg| s.flags & flag::FERRY != 0;
+        if ferry(sb) && !ferry(sa) {
+            return Ok(Some((
+                Maneuver::Continue,
+                Modifier::Straight,
+                angle,
+                Kind::Ferry,
+            )));
+        }
         let car = self.profile != FOOT;
-        let around = self.view.leaving(self.view.ends(b)?.0)?;
-        let mut others: Vec<(f64, &Seg)> = Vec::new();
-        for &d in around {
+        let around = || -> Result<_, Damaged> { self.view.leaving(self.view.ends(b)?.0) };
+        let mut others: Vec<(f64, Seg)> = Vec::new();
+        for d in around()? {
             if d == b || d == a ^ 1 || !self.open(d) {
                 continue;
             }
@@ -100,17 +113,19 @@ impl Engine<'_> {
         let renamed = || -> Result<_, Damaged> {
             let named =
                 |s: &Seg| -> Result<bool, Damaged> { Ok(!self.view.name(s.name)?[0].is_empty()) };
-            Ok((car && !same && named(sa)? && named(sb)?).then_some((
+            let before = ferry(sa) || named(sa)?;
+            Ok((car && !same && before && named(sb)?).then_some((
                 Maneuver::Continue,
                 Modifier::Straight,
                 angle,
+                Kind::Plain,
             )))
         };
         let (from_link, to_link) = (sa.flags & flag::LINK != 0, sb.flags & flag::LINK != 0);
         if car && from_link && !to_link && angle.abs() < 45.0 {
             // Another carriageway flows into the same road.
             let mut joined = false;
-            for &d in around {
+            for d in around()? {
                 let s = self.view.seg(d)?;
                 joined |= d != a ^ 1
                     && d != b
@@ -125,7 +140,7 @@ impl Engine<'_> {
                 } else {
                     Modifier::SlightRight
                 };
-                return Ok(Some((Maneuver::Merge, side, angle)));
+                return Ok(Some((Maneuver::Merge, side, angle, Kind::Plain)));
             }
         }
         if others.is_empty() {
@@ -146,10 +161,10 @@ impl Engine<'_> {
                 Some(_) if angle.abs() < 50.0 => Modifier::SlightRight,
                 _ => bend(angle),
             };
-            return Ok(Some((Maneuver::Ramp, modifier, angle)));
+            return Ok(Some((Maneuver::Ramp, modifier, angle, Kind::Plain)));
         }
         if angle.abs() < 35.0 {
-            let Some((other, s)) = rival else {
+            let Some((other, s)) = &rival else {
                 return renamed();
             };
             let to_side = s.flags & flag::LINK != 0 && !to_link;
@@ -167,20 +182,20 @@ impl Engine<'_> {
             } else {
                 Modifier::SlightRight
             };
-            return Ok(Some((Maneuver::Turn, side, angle)));
+            return Ok(Some((Maneuver::Turn, side, angle, Kind::Fork)));
         }
         // The main road itself bends.
         let main = others.iter().all(|o| o.1.class > sb.class);
         if same && main && rival.is_none() && angle.abs() < 60.0 {
             return Ok(None);
         }
-        Ok(Some((Maneuver::Turn, bend(angle), angle)))
+        Ok(Some((Maneuver::Turn, bend(angle), angle, Kind::Plain)))
     }
 
     /// Exits passed at the end of a roundabout piece.
     fn exits(&self, d: u32) -> Result<u32, Damaged> {
         let mut n = 0;
-        for &o in self.view.leaving(self.view.ends(d)?.1)? {
+        for o in self.view.leaving(self.view.ends(d)?.1)? {
             if self.open(o) && !self.is_round(o)? {
                 n += 1;
             }
@@ -220,6 +235,7 @@ impl Engine<'_> {
                     exit: leaves.then_some(exit + 1),
                     angle: 0.0,
                     named: if leaves { k + 1 } else { k },
+                    kind: Kind::Plain,
                 });
                 if entry == 0 && !leaves {
                     out.pop(); // The whole leg is on the circle.
@@ -231,7 +247,7 @@ impl Engine<'_> {
                 inside = Some((i, 0));
                 continue;
             }
-            if let Some((maneuver, modifier, angle)) =
+            if let Some((maneuver, modifier, angle, kind)) =
                 self.decide(t[i - 1].segment, t[i].segment)?
             {
                 out.push(Event {
@@ -241,6 +257,7 @@ impl Engine<'_> {
                     exit: None,
                     angle,
                     named: i,
+                    kind,
                 });
             }
             i += 1;
@@ -262,7 +279,7 @@ impl Engine<'_> {
         let mut events = events.into_iter().peekable();
         while let Some(e) = events.next() {
             let new = name(e.named)?;
-            if e.maneuver == Maneuver::Continue {
+            if e.maneuver == Maneuver::Continue && e.kind != Kind::Ferry {
                 let until = events.peek().map_or(t.len(), |n| n.at);
                 let length: f64 = t[e.at..until].iter().map(|x| x.distance).sum();
                 if new == current || length < 150.0 {
@@ -276,7 +293,7 @@ impl Engine<'_> {
         for e in kept {
             // Stepping aside to cross a street is not a change of direction.
             if let Some(p) = out.last()
-                && self.profile != CAR
+                && !motor(self.profile)
                 && p.maneuver == Maneuver::Turn
                 && e.maneuver == Maneuver::Turn
                 && p.angle * e.angle < 0.0
@@ -295,8 +312,8 @@ impl Engine<'_> {
                 let between: f64 = t[p.at..e.at].iter().map(|x| x.distance).sum();
                 let total = p.angle + e.angle;
                 let (a, b) = (
-                    self.view.seg(t[p.at - 1].segment)?,
-                    self.view.seg(t[e.at].segment)?,
+                    &self.view.seg(t[p.at - 1].segment)?,
+                    &self.view.seg(t[e.at].segment)?,
                 );
                 if between < 45.0 && total.abs() > 150.0 && self.same_road(a, b)? {
                     p.maneuver = Maneuver::Uturn;
@@ -306,6 +323,7 @@ impl Engine<'_> {
                 }
                 if between < 20.0 && total.abs() < 135.0 {
                     p.modifier = Some(bend(total));
+                    p.kind = Kind::Plain;
                     (p.angle, p.named) = (total, e.at);
                     continue;
                 }
@@ -350,6 +368,7 @@ pub(crate) fn steps(
         exit: None,
         angle: 0.0,
         named: 0,
+        kind: Kind::Plain,
     }];
     let found = engine.events(t)?;
     events.extend(engine.join(t, found, lang)?);
@@ -390,6 +409,7 @@ pub(crate) fn steps(
                     reference,
                     bearing,
                     last: arrival.last,
+                    kind: e.kind,
                 },
             ),
         });
@@ -438,6 +458,7 @@ pub(crate) fn steps(
                 reference,
                 bearing: heading,
                 last: arrival.last,
+                kind: Kind::Plain,
             },
         ),
     });

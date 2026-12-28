@@ -9,17 +9,19 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+geobuild.workspace = true
 geocore.workspace = true
 geoformat.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 bytemuck.workspace = true
+memmap2.workspace = true
 rayon.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

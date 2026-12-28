@@ -1,0 +1,39 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "kaztoll-cameras"
+readiness = "needs_agreement"
+group = "transport"
+theme = "cameras"
+color = "#495057"
+icon = "camera"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Ақылы жолдардағы камералар (kaztoll.kz)"
+ru = "Камеры на платных дорогах (kaztoll.kz)"
+en = "Cameras on toll roads (kaztoll.kz)"
+
+[about]
+kk = "«ҚазАвтоЖол» ақылы бекеттеріндегі тікелей трансляциялар; Sapar қосымшасында да бар."
+ru = "Прямые трансляции с пунктов оплаты «КазАвтоЖол»; есть и в приложении Sapar."
+en = "Live streams from the toll plazas of QazAvtoJol; also in the Sapar app."
+
+[reason]
+kk = "Кадрларды басқа карталарда көрсетуге рұқсат пен құжатталған мекенжай табылмады. Операторға сұрау жіберіп, кадр мекенжайы, жиілігі мен шарттарын келісу керек."
+ru = "Разрешения показывать кадры в других картах и документированного адреса не найдено. Нужно письменно согласовать с оператором адреса кадров, частоту и условия."
+en = "No permission to show the frames elsewhere and no documented address were found. Addresses, rate and terms have to be agreed with the operator in writing."
+
+[license]
+id = "LicenseRef-not-specified"
+attribution = "АО «НК «КазАвтоЖол»"
+url = "https://kaztoll.kz/"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

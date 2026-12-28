@@ -1,0 +1,71 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-aerosol"
+readiness = "ready"
+group = "live"
+theme = "air"
+color = "#f08c00"
+icon = "wind"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Шаң мен түтін: аэрозоль индексі (OMPS)"
+ru = "Пыль и дым: индекс аэрозоля (OMPS)"
+en = "Dust and smoke: aerosol index (OMPS)"
+
+[about]
+kk = "Кешегі күнгі ультракүлгін аэрозоль индексі. Жоғары мән — ауадағы шаңды дауыл, түтін немесе күл; жер бетіндегі ауа сапасы емес. Шамамен 50 км, полярлық түнде мәлімет жоқ."
+ru = "Ультрафиолетовый индекс аэрозоля за вчерашний день. Высокое значение — пыльная буря, дым или пепел в толще воздуха, а не качество воздуха у земли. Около 50 км, полярной ночью данных нет."
+en = "Ultraviolet aerosol index of yesterday. A high value is a dust storm, smoke or ash in the column of air, not the air quality at the ground. About 50 km; no data in the polar night."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/OMPS_NOAA21_NadirMapper_AerosolIndex_380/default/{day}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"]
+window = "1d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "OMPS_NOAA21_NadirMapper_AerosolIndex_380"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#e5e5bb"
+names = { kk = "0,4", ru = "0,4", en = "0.4" }
+
+[[legend]]
+color = "#e7e74a"
+names = { kk = "1,2", ru = "1,2", en = "1.2" }
+
+[[legend]]
+color = "#eeed00"
+names = { kk = "2,0", ru = "2,0", en = "2.0" }
+
+[[legend]]
+color = "#d99800"
+names = { kk = "2,8", ru = "2,8", en = "2.8" }
+
+[[legend]]
+color = "#f30f00"
+names = { kk = "3,6", ru = "3,6", en = "3.6" }
+
+[[legend]]
+color = "#a9001e"
+names = { kk = "4,8 және жоғары", ru = "4,8 и выше", en = "4.8 and above" }

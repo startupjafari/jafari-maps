@@ -1,0 +1,71 @@
+# Checked 2026-12-26: docs/SOURCES.md
+# Made by `jmaps world webcams` out of the map files of the installation: the
+# public servers of OpenStreetMap are not for programs like this one.
+id = "osm-webcams"
+readiness = "ready"
+optional = true
+group = "live"
+theme = "cameras"
+color = "#e64980"
+icon = "camera"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Әлемнің веб-камералары (OpenStreetMap)"
+ru = "Веб-камеры мира (OpenStreetMap)"
+en = "Webcams of the world (OpenStreetMap)"
+
+[about]
+kk = "Иелері өздері көпшілікке көрсететін камералар: қалалар, курорттар, таулар, порттар, өзендер. Трансляция иесінің сайтында ашылады, ол үшін интернет керек. Кейбір камералар өшірілген болуы мүмкін: каталогты ерікті авторлар жүргізеді."
+ru = "Камеры, которые владельцы сами показывают всем: города, курорты, горы, порты, реки. Трансляция открывается на сайте владельца, для неё нужен интернет. Часть камер может быть отключена: каталог ведут добровольцы."
+en = "Cameras that their owners show to everybody: towns, resorts, mountains, ports, rivers. The stream opens on the site of the owner and needs the internet. Some cameras may be off: the catalogue is kept by volunteers."
+
+[license]
+id = "ODbL-1.0"
+attribution = "© OpenStreetMap contributors"
+url = "https://www.openstreetmap.org/copyright"
+store = true
+redistribute = true
+commercial = true
+notice = "Only the catalogue is under this licence. Pictures and streams belong to the owners of the cameras and are not copied."
+
+# Not used: the file is made from the map.
+[schedule]
+every = "30d"
+fresh_for = "365d"
+at_least = "1d"
+
+[mapping]
+id = "id"
+name = { und = "name", kk = "name_kk", ru = "name_ru", en = "name_en" }
+category = "kind"
+
+[[mapping.props]]
+id = "operator"
+path = "operator"
+names = { kk = "Иесі", ru = "Владелец", en = "Operator" }
+
+[[mapping.props]]
+id = "page"
+path = "page"
+names = { kk = "Трансляция", ru = "Трансляция", en = "Stream" }
+
+[[categories]]
+id = "place"
+names = { kk = "Қала мен табиғат", ru = "Город и природа", en = "Town and nature" }
+color = "#e64980"
+size = 14
+
+[[categories]]
+id = "road"
+names = { kk = "Жол", ru = "Дорога", en = "Road" }
+color = "#1c7ed6"
+size = 14
+
+[[categories]]
+id = "water"
+names = { kk = "Өзен мен су", ru = "Река и вода", en = "River and water" }
+color = "#0ca678"
+size = 14

@@ -11,8 +11,9 @@ const memo = <T>(key: string, make: () => T): T => {
  *  numbers by the same rules (decimal comma, non-breaking space). */
 const numberLocale = (l: Language) => (l === 'kk' ? 'ru' : l);
 
+/** Without a minus before a nought: −0.4 is 0. */
 export const num = (l: Language, n: number, digits = 0, min = 0) =>
-  memo(`n${l}${digits}${min}`, () => new Intl.NumberFormat(numberLocale(l), { maximumFractionDigits: digits, minimumFractionDigits: min })).format(n);
+  memo(`n${l}${digits}${min}`, () => new Intl.NumberFormat(numberLocale(l), { maximumFractionDigits: digits, minimumFractionDigits: min, signDisplay: 'negative' })).format(n);
 
 export const plural = (l: Language, n: number, forms: Forms) =>
   `${num(l, n)}\u00A0${forms[memo(`p${l}`, () => new Intl.PluralRules(l)).select(n)] ?? forms.other}`;
@@ -33,3 +34,7 @@ export const date = (l: Language, iso: string | number, time = false) => {
       }),
   ).format(d);
 };
+
+/** "24 Dec, 17:00": without the year, for times of these days. */
+export const dayTime = (l: Language, ms: number) =>
+  memo(`t${l}`, () => new Intl.DateTimeFormat(l === 'kk' ? 'ru' : l, { day: 'numeric', month: l === 'kk' ? '2-digit' : 'short', hour: '2-digit', minute: '2-digit' })).format(ms);

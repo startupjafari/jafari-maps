@@ -34,6 +34,10 @@ impl FromStr for IpNet {
 }
 
 impl IpNet {
+    pub fn parts(&self) -> (IpAddr, u8) {
+        (self.addr, self.prefix)
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         match (self.addr, ip.to_canonical()) {
             (IpAddr::V4(n), IpAddr::V4(ip)) => {
@@ -210,11 +214,19 @@ fn make_room<K: Clone + Eq + std::hash::Hash, V>(
 pub enum Client {
     Ip(IpAddr),
     IpHeavy(IpAddr),
+    IpTiles(IpAddr),
     /// Requests with a bad cookie or key.
     IpBadAuth(IpAddr),
     User(String),
     UserHeavy(String),
+    UserTiles(String),
     Key(String),
+    /// Work paid for by its size: see [`crate::auth::Toll`].
+    IpWork(IpAddr),
+    UserWork(String),
+    KeyWork(String),
+    /// Track points of an organization.
+    Points(String),
 }
 
 /// Token buckets in memory; every server node counts for itself.
@@ -232,6 +244,35 @@ impl RateLimiter {
     /// Whether a token is left, without taking it.
     pub fn peek(&self, client: Client, per_min: u32) -> Result<(), u64> {
         self.take_at(client, per_min, 0.0, Instant::now())
+    }
+
+    /// Whether nothing is owed after [`RateLimiter::charge`], else how many
+    /// seconds to wait.
+    pub fn owes_nothing(&self, client: Client, per_min: u32) -> Result<(), u64> {
+        self.charge_at(client, per_min, 0.0, Instant::now())
+    }
+
+    /// Takes tokens for what has been done already, also those that are not
+    /// there: the next request has to wait, but never more than a minute.
+    pub fn charge(&self, client: Client, per_min: u32, n: f64) {
+        let _ = self.charge_at(client, per_min, n, Instant::now());
+    }
+
+    fn charge_at(&self, client: Client, per_min: u32, n: f64, now: Instant) -> Result<(), u64> {
+        if per_min == 0 {
+            return Ok(());
+        }
+        let _ = self.take_at(client.clone(), per_min, 0.0, now);
+        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(b) = map.get_mut(&client) else {
+            return Ok(());
+        };
+        b.tokens = (b.tokens - n).max(-f64::from(per_min));
+        if b.tokens > 0.0 {
+            return Ok(());
+        }
+        let wait = -b.tokens * 60.0 / f64::from(per_min);
+        Err((wait.ceil() as u64).max(1))
     }
 
     fn take_at(&self, client: Client, per_min: u32, n: f64, now: Instant) -> Result<(), u64> {
@@ -267,6 +308,8 @@ pub enum Guesser {
     Ip(IpAddr),
     /// A browser that has signed in to this account before.
     Device([u8; 16]),
+    /// Somebody who knows the password of an account and tries codes.
+    Code([u8; 16]),
 }
 
 struct Failures {
@@ -343,6 +386,29 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn work_is_paid_for_afterwards() {
+        let l = RateLimiter::default();
+        let start = Instant::now();
+        let who = || Client::UserWork("a".into());
+        let after = |secs| start + Duration::from_secs(secs);
+        // 60 per minute: a burst of 10. Small things are never in the way.
+        for _ in 0..1000 {
+            assert_eq!(l.charge_at(who(), 60, 0.001, start), Ok(()));
+        }
+        // One may be larger than all there is, and then it is paid off.
+        assert_eq!(l.charge_at(who(), 60, 19.0, start), Err(10));
+        assert_eq!(l.charge_at(who(), 60, 0.0, after(5)), Err(5));
+        assert_eq!(l.charge_at(who(), 60, 0.0, after(11)), Ok(()));
+        assert_eq!(l.charge_at(who(), 60, 1e9, after(11)), Err(60));
+        assert_eq!(l.charge_at(who(), 0, 1e9, after(11)), Ok(()));
+        // The search of the same person is another matter.
+        assert_eq!(
+            l.take_at(Client::UserHeavy("a".into()), 60, 1.0, start),
+            Ok(())
+        );
     }
 
     #[test]

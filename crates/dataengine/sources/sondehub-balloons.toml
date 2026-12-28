@@ -1,0 +1,135 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "sondehub-balloons"
+readiness = "ready"
+optional = true
+group = "live"
+theme = "balloons"
+color = "#4dabf7"
+icon = "wind"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Метеозондтар (SondeHub)"
+ru = "Метеозонды (SondeHub)"
+en = "Weather balloons (SondeHub)"
+
+[about]
+kk = "Дүние жүзіндегі метеостанциялар ұшырған және дәл қазір еріктілердің қабылдағыштары естіп тұрған метеозондтар. Ең көбі Гринвич бойынша 0 және 12 сағат шамасында, басқа уақытта олар аз. Қай жерден ұшырылғаны хабарланбайды. 20 минут естілмеген зонд картадан алынады."
+ru = "Метеозонды метеостанций всего мира, которые прямо сейчас слышат приёмники добровольцев. Больше всего их около 0 и 12 часов по Гринвичу, в другое время мало. Откуда запущен зонд, источник не сообщает. Зонд, которого не слышно 20 минут, с карты снимается."
+en = "Weather balloons of stations all over the world that receivers of volunteers hear right now. Most are up around 0 and 12 hours UTC, at other times few. Where one was launched is not told. A balloon not heard for 20 minutes leaves the map."
+
+[license]
+id = "CC-BY-SA-2.0"
+attribution = "SondeHub"
+url = "https://github.com/projecthorus/sondehub-infra/wiki"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+# They do not want their API to be polled: "the recommended way of accessing
+# live data" is this feed. Receivers send about every 15 seconds, and at the
+# hours of launches that is megabytes a minute: one listens briefly.
+urls = ["https://ws-reader.v2.sondehub.org/"]
+listen = { topic = "sondes/#", time = "20s" }
+max_bytes = 40_000_000
+
+[schedule]
+every = "15m"
+fresh_for = "30m"
+at_least = "5m"
+
+[mapping]
+id = "serial"
+name = { en = "serial" }
+lon = "lon"
+lat = "lat"
+observed = ["datetime"]
+observed_format = "rfc3339"
+gone_after = "20m"
+# Metres a second. One that lies on the ground still speaks for hours.
+classes = { path = "vel_v", steps = [[-1000.0, "falling"], [-1.0, "still"], [1.0, "rising"]] }
+
+[[mapping.props]]
+id = "altitude"
+path = "alt"
+unit = "m"
+names = { kk = "Биіктігі", ru = "Высота", en = "Altitude" }
+
+[[mapping.props]]
+id = "climb"
+path = "vel_v"
+unit = "m/s"
+names = { kk = "Көтерілу жылдамдығы (минус — төмендеу)", ru = "Скорость подъёма (минус — спуск)", en = "Climb (minus is descent)" }
+
+[[mapping.props]]
+id = "temperature"
+path = "temp"
+unit = "°C"
+names = { kk = "Ауа температурасы", ru = "Температура воздуха", en = "Air temperature" }
+
+[[mapping.props]]
+id = "humidity"
+path = "humidity"
+unit = "%"
+names = { kk = "Ылғалдылық", ru = "Влажность", en = "Humidity" }
+
+[[mapping.props]]
+id = "pressure"
+path = "pressure"
+unit = "hPa"
+names = { kk = "Қысым", ru = "Давление", en = "Pressure" }
+
+[[mapping.props]]
+id = "drift"
+path = "vel_h"
+unit = "m/s"
+names = { kk = "Желмен жылжу жылдамдығы", ru = "Скорость сноса ветром", en = "Drift with the wind" }
+
+[[mapping.props]]
+id = "heading"
+path = "heading"
+unit = "°"
+names = { kk = "Қайда жылжып барады", ru = "Куда сносит", en = "Drifts towards" }
+
+[[mapping.props]]
+id = "model"
+path = "subtype"
+names = { kk = "Моделі", ru = "Модель", en = "Model" }
+
+[[mapping.props]]
+id = "type"
+path = "type"
+names = { kk = "Түрі", ru = "Тип", en = "Type" }
+
+[[mapping.props]]
+id = "maker"
+path = "manufacturer"
+names = { kk = "Өндіруші", ru = "Производитель", en = "Manufacturer" }
+
+[[categories]]
+id = "rising"
+names = { kk = "Көтеріліп барады", ru = "Поднимается", en = "Rising" }
+color = "#4dabf7"
+size = 14
+
+[[categories]]
+id = "falling"
+names = { kk = "Түсіп келеді", ru = "Спускается", en = "Falling" }
+color = "#ff922b"
+size = 14
+
+[[categories]]
+id = "still"
+names = { kk = "Биіктігі өзгермейді, көбіне жерде жатыр", ru = "Высота не меняется, обычно уже на земле", en = "Height is steady, mostly on the ground" }
+color = "#868e96"
+size = 10
+
+[[categories]]
+id = "other"
+names = { kk = "Көтерілуі белгісіз", ru = "Подъём или спуск неизвестен", en = "Climb is not known" }
+color = "#ced4da"
+size = 11

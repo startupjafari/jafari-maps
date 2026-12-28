@@ -1,0 +1,95 @@
+# Checked 2026-12-24: docs/SOURCES.md
+# 31 MB: runs when the administrator wants it. Other countries have files of their own.
+id = "hydrolakes-kazakhstan"
+readiness = "ready"
+group = "nature"
+theme = "water"
+color = "#1c7ed6"
+icon = "waves"
+shape = "point"
+kind = "reference"
+bbox = [46.0, 40.0, 88.0, 56.0]
+min_zoom = 4
+optional = true
+
+[names]
+kk = "Қазақстан көлдері: тереңдігі мен көлемі (HydroLAKES)"
+ru = "Озёра Казахстана: глубина и объём (HydroLAKES)"
+en = "Lakes of Kazakhstan: depth and volume (HydroLAKES)"
+
+[about]
+kk = "Ауданы 10 гектардан асатын 12 мыңнан астам көл мен су қоймасы. Тереңдігі мен көлемінің көбі — жер бедері бойынша есептелген баға, өлшем емес."
+ru = "Более 12 тысяч озёр и водохранилищ крупнее 10 га. Глубина и объём большинства — расчётная оценка по рельефу, а не измерение."
+en = "More than 12 thousand lakes and reservoirs larger than 10 ha. Depth and volume of most are estimates from the terrain, not measurements."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "HydroLAKES / LakeATLAS v1.0, Messager et al. (2016), Lehner et al. (2022), HydroSHEDS"
+url = "https://www.hydrosheds.org/hydroatlas"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "geopackage"
+urls = ["https://data.humdata.org/dataset/e7f9d3d4-e283-4d4d-bf78-b92594a549db/resource/41cb7f83-47f8-4ea1-b928-57ef60f07034/download/kaz_lakeatlas.gpkg"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+records = "LakeATLAS_v10_pnt"
+id = "Hylak_id"
+name = { en = "Lake_name" }
+category = "Lake_type"
+category_values = { 1 = "lake", 2 = "reservoir", 3 = "controlled" }
+
+[[mapping.props]]
+id = "area"
+path = "Lake_area"
+unit = "km²"
+names = { kk = "Ауданы", ru = "Площадь", en = "Area" }
+
+[[mapping.props]]
+id = "depth"
+path = "Depth_avg"
+unit = "m"
+names = { kk = "Орташа тереңдігі, баға", ru = "Средняя глубина, оценка", en = "Mean depth, estimate" }
+
+[[mapping.props]]
+id = "volume"
+path = "Vol_total"
+unit = "mln m³"
+names = { kk = "Көлемі, баға", ru = "Объём, оценка", en = "Volume, estimate" }
+
+[[mapping.props]]
+id = "shore"
+path = "Shore_len"
+unit = "km"
+names = { kk = "Жағалау ұзындығы", ru = "Длина берега", en = "Length of the shore" }
+
+[[mapping.props]]
+id = "elevation"
+path = "Elevation"
+unit = "m"
+names = { kk = "Биіктігі", ru = "Высота", en = "Elevation" }
+
+[[categories]]
+id = "lake"
+names = { kk = "Көл", ru = "Озеро", en = "Lake" }
+color = "#1c7ed6"
+size = 9
+
+[[categories]]
+id = "reservoir"
+names = { kk = "Су қоймасы", ru = "Водохранилище", en = "Reservoir" }
+color = "#0b7285"
+size = 12
+
+[[categories]]
+id = "controlled"
+names = { kk = "Реттелетін көл", ru = "Зарегулированное озеро", en = "Lake with a dam" }
+color = "#4c6ef5"
+size = 11

@@ -1,0 +1,20 @@
+.risk-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  list-style: none;
+}
+.risk-keys > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.risk-keys i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}

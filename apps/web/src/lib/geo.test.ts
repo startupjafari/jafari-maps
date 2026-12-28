@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { describe, expect, it } from 'vitest';
-import { centreFor, densify, distance, formatCoords, parseCoords, ringArea, scaleBar, selfIntersects } from './geo';
+import { centreFor, densify, distance, formatCoords, halves, inBounds, parseCoords, ringArea, scaleBar, seen, selfIntersects, zoomFor } from './geo';
 
 describe('geodesy', () => {
   it('matches the published Vincenty example, like geocore', () => {
@@ -37,6 +37,19 @@ describe('geodesy', () => {
   });
 });
 
+describe('the zoom that shows a box', () => {
+  // Four times as wide as it is high, on the equator.
+  const box = [-20, -5, 20, 5] as [number, number, number, number];
+  it('is that of the map when it is turned', () => {
+    const flat = zoomFor(box, 800, 200);
+    expect(zoomFor(box, 800, 200, 180)).toBeCloseTo(flat, 9);
+    // On its side the long edge has to go into the short one.
+    expect(flat - zoomFor(box, 800, 200, 90)).toBeCloseTo(2, 1);
+    expect(zoomFor(box, 200, 800, 90)).toBeCloseTo(flat, 1);
+    expect(zoomFor(box, 800, 200, 45)).toBeLessThan(flat);
+  });
+});
+
 describe('scale bar', () => {
   it('is the longest 1-2-5 length that fits', () => {
     for (const z of [2, 5.3, 9, 14.7, 20]) {
@@ -70,5 +83,22 @@ describe('centreFor', () => {
     // 256 px of a world of 512: half a turn.
     expect(centreFor([90, 0], 0, 0, [128, 0])[0]).toBeCloseTo(0, 9);
     expect(centreFor([0, 0], 2, 0, [0, 100])[1]).toBeGreaterThan(0);
+  });
+});
+
+describe('the 180th meridian', () => {
+  it('is inside of what is seen, not its two ends', () => {
+    const view = seen([[178, -19], [-178, -19], [-178, -15], [178, -15]], [179.5, -17]);
+    expect(view).toEqual([178, -19, 182, -15]);
+    expect(seen([[178, 1], [-178, 2]], [-179.5, 1])).toEqual([178, 1, 182, 2]);
+    expect(seen([[70, 40], [80, 50]], [75, 45])).toEqual([70, 40, 80, 50]);
+    expect([[179, -17], [-179, -17], [0, -17], [-177, -17]].map((p) => inBounds(p as LngLat, view))).toEqual([true, true, false, false]);
+  });
+  it('cuts a box for the server', () => {
+    expect(halves([178, -19, 182, -15])).toEqual([[178, -19, 180, -15], [-180, -19, -178, -15]]);
+    expect(halves([-182, 0, -178, 1])).toEqual([[178, 0, 180, 1], [-180, 0, -178, 1]]);
+    expect(halves([70, 40, 80, 50])).toEqual([[70, 40, 80, 50]]);
+    expect(halves([-180, -85, 180, 85])).toEqual([[-180, -85, 180, 85]]);
+    expect(halves([-300, -85, 200, 85])).toEqual([[-180, -85, 180, 85]]);
   });
 });

@@ -1,0 +1,31 @@
+/* An answer in words: a part of the card of Nano. */
+.answer__scroll { gap: 12px; padding-bottom: 20px; mask-image: linear-gradient(to top, transparent, #000 22px); }
+.nano__scroll:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: -2px; border-radius: 18px; }
+.answer__scroll > p { margin: 0; line-height: 1.5; }
+.answer__scroll > .nano__source { line-height: 1.4; overflow-wrap: anywhere; }
+.answer__scroll > .answer__model { display: flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 10px; border-radius: 999px; background: var(--jf-warning-soft); font-size: 13px; font-weight: 600; }
+.answer__more { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--jf-border); }
+.answer__more h3 { margin: 0; font-size: 18px; line-height: 1.3; }
+.answer__more > p { margin: 0; line-height: 1.5; }
+.answer__more > .answer__model { display: flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 10px; border-radius: 999px; background: var(--jf-warning-soft); font-size: 13px; font-weight: 600; }
+.answer__rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.answer__rows li + li { border-top: 1px solid var(--jf-border); }
+.answer__rows :is(button, li > div) { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 0; border: 0; border-radius: 10px; background: none; color: var(--jf-text); font: inherit; text-align: start; }
+.answer__rows button:hover { background: var(--jf-surface-hover); }
+.answer__rows button:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: -2px; }
+.answer__rows svg { flex: none; color: var(--jf-brand-text); }
+.answer__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.answer__value { max-width: 62%; font-weight: 650; text-align: end; overflow-wrap: anywhere; }
+
+@media (max-width: 719px) {
+  /* There is no room for the plates of the weather beside an answer or a comparison. */
+  :root:has(.nano__answer, .nano__versus) :is(.over, .time-dock) { visibility: hidden; }
+  .answer__scroll { max-height: min(40vh, 340px); }
+  .answer__value { font-size: 15px; }
+  .nano:has(.own) .answer__scroll { max-height: min(20vh, 180px); }
+  /* The buttons beside the title leave more of the map to the points. */
+  .nano[data-phase='done']:has(.own) .nano__answer { position: relative; }
+  .nano[data-phase='done']:has(.own) .nano__panel .answer__do { position: absolute; top: 8px; right: 8px; margin: 0; padding: 0; border: 0; }
+  .nano[data-phase='done']:has(.own) .answer__scroll .nano__title { padding-right: 100px; }
+  .nano[data-phase='show'] .answer__scroll { max-height: min(30vh, 260px); }
+}

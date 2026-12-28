@@ -10,6 +10,7 @@ import { canEditLayers, useSession } from '../../lib/session';
 import { freeCentre, useMapClick } from '../../map/controller';
 import { addLayer } from '../places/layers';
 import { Sheet } from '../Sheet';
+import { LineProfile } from './LineProfile';
 import { measure, useMeasure } from './store';
 
 export default function MeasureSheet({ onClose }: { onClose(): void }) {
@@ -43,7 +44,8 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
     }
   };
 
-  const ready = points.length > 1 && !crossing;
+  // Two points of an area are not a shape yet.
+  const ready = points.length > (kind === 'area' ? 2 : 1) && !crossing;
   return (
     <Sheet id="measure" title={t.measure.title} onClose={onClose} snap="half">
       <div className="section">
@@ -89,6 +91,7 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
           </Button>
         </div>
       </div>
+      {kind === 'distance' && length > 0 && <LineProfile points={points} length={length} />}
       {points.length > 2 && (
         <div className="section">
           <h3>{t.measure.segments}</h3>

@@ -10,7 +10,8 @@ export type Geometry =
   | { type: 'Polygon'; coordinates: LngLat[][] };
 export interface Feature {
   type: 'Feature';
-  properties: { name?: string };
+  /** Besides the name only numbers of a GeoJSON are kept: features/analytics shows them as flows. */
+  properties: { name?: string; readonly [number: string]: string | number | undefined };
   geometry: Geometry;
 }
 export interface FeatureCollection {
@@ -18,13 +19,24 @@ export interface FeatureCollection {
   features: Feature[];
 }
 
-export const LIMITS = { bytes: 8 * 1024 * 1024, features: 20_000, points: 200_000, name: 200, depth: 16 };
+export const LIMITS = { bytes: 8 * 1024 * 1024, features: 20_000, points: 200_000, name: 200, depth: 16, numbers: 32, key: 64 };
 
 export type FileProblem = 'too_big' | 'too_many' | 'format' | 'broken' | 'empty' | 'coordinates';
 export class FileError extends Error {
   constructor(readonly code: FileProblem) {
     super(code);
   }
+}
+
+interface About {
+  name?: unknown;
+  numbers?: Record<string, number>;
+}
+/** Of how the thing looks, simplestyle-spec 1.1: written anew with the layer. */
+const LOOKS = new Set(['name', 'stroke-width', 'stroke-opacity', 'fill-opacity']);
+function aboutOf(p: Record<string, unknown> | null | undefined): About {
+  const numbers = Object.entries(p ?? {}).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[0] !== '' && e[0].length <= LIMITS.key && !LOOKS.has(e[0]));
+  return { name: p?.name ?? p?.title, numbers: Object.fromEntries(numbers.slice(0, LIMITS.numbers)) };
 }
 
 class Collector {
@@ -38,7 +50,7 @@ class Collector {
     return [x, y];
   }
 
-  add(geometry: Geometry, name: unknown) {
+  add(geometry: Geometry, { name, numbers }: About) {
     if (geometry.type === 'LineString' && geometry.coordinates.length < 2) return;
     if (geometry.type === 'Polygon') {
       geometry.coordinates = geometry.coordinates.filter((r) => r.length >= 4);
@@ -46,7 +58,7 @@ class Collector {
     }
     if (this.features.length >= LIMITS.features) throw new FileError('too_many');
     const text = typeof name === 'string' || typeof name === 'number' ? String(name).trim().slice(0, LIMITS.name) : '';
-    this.features.push({ type: 'Feature', properties: text ? { name: text } : {}, geometry });
+    this.features.push({ type: 'Feature', properties: { ...numbers, ...(text && { name: text }) }, geometry });
   }
 
   done(): FeatureCollection {
@@ -78,37 +90,37 @@ function fromGeoJson(text: string): FeatureCollection {
   };
   const line = (v: unknown) => list(v).map(pos);
   const rings = (v: unknown) => list(v).map((r) => closed(line(r)));
-  const visit = (node: unknown, name: unknown, depth: number) => {
+  const visit = (node: unknown, about: About, depth: number) => {
     if (depth > LIMITS.depth || typeof node !== 'object' || node === null) throw new FileError('broken');
     const o = node as Record<string, unknown>;
     const c = o.coordinates;
     switch (o.type) {
       case 'FeatureCollection':
-        return list(o.features).forEach((f) => visit(f, undefined, depth + 1));
+        return list(o.features).forEach((f) => visit(f, {}, depth + 1));
       case 'Feature': {
         const p = o.properties as Record<string, unknown> | null | undefined;
-        if (o.geometry !== null) visit(o.geometry, p?.name ?? p?.title, depth + 1);
+        if (o.geometry !== null) visit(o.geometry, aboutOf(p), depth + 1);
         return;
       }
       case 'GeometryCollection':
-        return list(o.geometries).forEach((g) => visit(g, name, depth + 1));
+        return list(o.geometries).forEach((g) => visit(g, about, depth + 1));
       case 'Point':
-        return out.add({ type: 'Point', coordinates: pos(c) }, name);
+        return out.add({ type: 'Point', coordinates: pos(c) }, about);
       case 'MultiPoint':
-        return list(c).forEach((p) => out.add({ type: 'Point', coordinates: pos(p) }, name));
+        return list(c).forEach((p) => out.add({ type: 'Point', coordinates: pos(p) }, about));
       case 'LineString':
-        return out.add({ type: 'LineString', coordinates: line(c) }, name);
+        return out.add({ type: 'LineString', coordinates: line(c) }, about);
       case 'MultiLineString':
-        return list(c).forEach((l) => out.add({ type: 'LineString', coordinates: line(l) }, name));
+        return list(c).forEach((l) => out.add({ type: 'LineString', coordinates: line(l) }, about));
       case 'Polygon':
-        return out.add({ type: 'Polygon', coordinates: rings(c) }, name);
+        return out.add({ type: 'Polygon', coordinates: rings(c) }, about);
       case 'MultiPolygon':
-        return list(c).forEach((p) => out.add({ type: 'Polygon', coordinates: rings(p) }, name));
+        return list(c).forEach((p) => out.add({ type: 'Polygon', coordinates: rings(p) }, about));
       default:
         throw new FileError('broken');
     }
   };
-  visit(root, undefined, 0);
+  visit(root, {}, 0);
   return out.done();
 }
 
@@ -125,10 +137,10 @@ const nameOf = (e: Element) => child(e, 'name')?.textContent ?? undefined;
 function fromGpx(root: Element): FeatureCollection {
   const out = new Collector();
   const pos = (e: Element) => out.coord(e.getAttribute('lon'), e.getAttribute('lat'));
-  for (const e of all(root, 'wpt')) out.add({ type: 'Point', coordinates: pos(e) }, nameOf(e));
-  for (const e of all(root, 'rte')) out.add({ type: 'LineString', coordinates: all(e, 'rtept').map(pos) }, nameOf(e));
+  for (const e of all(root, 'wpt')) out.add({ type: 'Point', coordinates: pos(e) }, { name: nameOf(e) });
+  for (const e of all(root, 'rte')) out.add({ type: 'LineString', coordinates: all(e, 'rtept').map(pos) }, { name: nameOf(e) });
   for (const e of all(root, 'trk'))
-    for (const s of all(e, 'trkseg')) out.add({ type: 'LineString', coordinates: all(s, 'trkpt').map(pos) }, nameOf(e));
+    for (const s of all(e, 'trkseg')) out.add({ type: 'LineString', coordinates: all(s, 'trkpt').map(pos) }, { name: nameOf(e) });
   return out.done();
 }
 
@@ -147,13 +159,13 @@ function fromKml(root: Element): FeatureCollection {
     const name = nameOf(mark);
     for (const e of all(mark, 'Point')) {
       const [p] = line(e);
-      if (p) out.add({ type: 'Point', coordinates: p }, name);
+      if (p) out.add({ type: 'Point', coordinates: p }, { name });
     }
-    for (const e of all(mark, 'LineString')) out.add({ type: 'LineString', coordinates: line(e) }, name);
+    for (const e of all(mark, 'LineString')) out.add({ type: 'LineString', coordinates: line(e) }, { name });
     for (const e of all(mark, 'Polygon')) {
       const outer = all(e, 'outerBoundaryIs')[0];
       const holes = all(e, 'innerBoundaryIs').map((h) => closed(line(h)));
-      out.add({ type: 'Polygon', coordinates: [closed(line(outer)), ...holes] }, name);
+      out.add({ type: 'Polygon', coordinates: [closed(line(outer)), ...holes] }, { name });
     }
   }
   return out.done();

@@ -82,7 +82,7 @@ fn cross(a: P, b: P, axis: usize, at: f64) -> P {
 
 /// Keeps the part of a ring on one side of `at`: `sign` 1 keeps smaller
 /// coordinates, -1 larger.
-fn cut_ring(ring: &[P], axis: usize, at: f64, sign: f64) -> Vec<P> {
+pub(crate) fn cut_ring(ring: &[P], axis: usize, at: f64, sign: f64) -> Vec<P> {
     let mut out = Vec::with_capacity(ring.len() + 4);
     let Some(mut a) = ring.last().copied() else {
         return out;
@@ -106,7 +106,7 @@ fn cut_ring(ring: &[P], axis: usize, at: f64, sign: f64) -> Vec<P> {
     out
 }
 
-fn cut_line(line: &[P], axis: usize, at: f64, sign: f64, out: &mut Vec<Vec<P>>) {
+pub(crate) fn cut_line(line: &[P], axis: usize, at: f64, sign: f64, out: &mut Vec<Vec<P>>) {
     let inside = |p: P| (at - p[axis]) * sign >= 0.0;
     let mut cur: Vec<P> = Vec::new();
     for (i, &b) in line.iter().enumerate() {
@@ -125,6 +125,29 @@ fn cut_line(line: &[P], axis: usize, at: f64, sign: f64, out: &mut Vec<Vec<P>>) 
     }
     out.push(cur);
     out.retain(|l| l.len() >= 2);
+}
+
+/// Stretches a ring along one axis: `edge` tells where a coordinate that lies
+/// on an edge goes. The rest of the ring keeps its place and its directions.
+pub(crate) fn beyond(ring: &[P], axis: usize, edge: impl Fn(f64) -> Option<f64>) -> Vec<P> {
+    let n = ring.len();
+    let mut out = Vec::with_capacity(n + 4);
+    for (i, p) in ring.iter().enumerate() {
+        let Some(to) = edge(p[axis]) else {
+            out.push(*p);
+            continue;
+        };
+        let along = |i: usize| edge(ring[i % n][axis]) == Some(to);
+        let mut moved = *p;
+        moved[axis] = to;
+        match (along(i + n - 1), along(i + 1)) {
+            (true, true) => out.push(moved),
+            (false, true) => out.extend([*p, moved]),
+            (true, false) => out.extend([moved, *p]),
+            (false, false) => out.push(*p),
+        }
+    }
+    out
 }
 
 fn cut(parts: &[Vec<P>], area: bool, r: &Range) -> Vec<Vec<P>> {
@@ -177,9 +200,23 @@ pub fn split(
     range: Range,
     emit: &mut impl FnMut([i64; 2], &[Vec<P>]),
 ) {
+    split_for(None, parts, area, range, emit);
+}
+
+/// [`split`] for one tile only. The cuts on the way to it are the same, so its
+/// piece is the same to the last digit.
+pub fn split_for(
+    only: Option<[i64; 2]>,
+    parts: Vec<Vec<P>>,
+    area: bool,
+    range: Range,
+    emit: &mut impl FnMut([i64; 2], &[Vec<P>]),
+) {
+    let wanted =
+        |r: &Range| only.is_none_or(|t| (0..2).all(|i| r.min[i] <= t[i] && t[i] < r.max[i]));
     let reach = Range::covering(parts.iter().flatten().copied());
     let range = range.intersect(&reach);
-    if range.is_empty() || parts.is_empty() {
+    if range.is_empty() || parts.is_empty() || !wanted(&range) {
         return;
     }
     let parts = cut(&parts, area, &range);
@@ -190,8 +227,12 @@ pub fn split(
         emit(range.min, &parts);
     } else if area && is_full(&parts, &range) {
         // Inside of a large area: no need to go down to single tiles.
-        for y in range.min[1]..range.max[1] {
-            for x in range.min[0]..range.max[0] {
+        let whole = only.map_or(range, |t| Range {
+            min: t,
+            max: t.map(|v| v + 1),
+        });
+        for y in whole.min[1]..whole.max[1] {
+            for x in whole.min[0]..whole.max[0] {
                 let one = Range {
                     min: [x, y],
                     max: [x + 1, y + 1],
@@ -202,9 +243,14 @@ pub fn split(
             }
         }
     } else {
-        let [a, b] = range.halves();
-        split(parts.clone(), area, a, emit);
-        split(parts, area, b, emit);
+        match range.halves() {
+            [a, b] if !wanted(&a) => split_for(only, parts, area, b, emit),
+            [a, b] if !wanted(&b) => split_for(only, parts, area, a, emit),
+            [a, b] => {
+                split_for(only, parts.clone(), area, a, emit);
+                split_for(only, parts, area, b, emit);
+            }
+        }
     }
 }
 

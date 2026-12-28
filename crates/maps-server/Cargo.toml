@@ -9,30 +9,47 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+dataengine.workspace = true
+datahub.workspace = true
+geobuild.workspace = true
 geocore.workspace = true
+know.workspace = true
 geoformat.workspace = true
 geosearch.workspace = true
+geosource.workspace = true
+hexgrid.workspace = true
+mappackage.workspace = true
+tilepack.workspace = true
 routing.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
 blake3.workspace = true
+crc32fast.workspace = true
+rayon.workspace = true
 bytes.workspace = true
 chacha20poly1305.workspace = true
-chrono.workspace = true
+jiff.workspace = true
+flate2.workspace = true
 getrandom.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+ldap3.workspace = true
+ring.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
 rustls.workspace = true
+rustls-native-certs.workspace = true
 self_cell.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Cards of other bodies are kept as they are written.
+serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+toml.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 zstd.workspace = true
@@ -40,7 +57,10 @@ zstd.workspace = true
 [dev-dependencies]
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
+parquet.workspace = true
 rcgen.workspace = true
+rustix = { workspace = true, features = ["mm"] }
+saphyr.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

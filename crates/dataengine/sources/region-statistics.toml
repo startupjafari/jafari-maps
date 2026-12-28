@@ -1,0 +1,205 @@
+# Checked 2026-12-28: docs/SOURCES.md
+# Made by `jmaps world regions` out of the installed maps, the layer of the
+# population by cells and open tables that were downloaded before.
+id = "region-statistics"
+readiness = "ready"
+optional = true
+group = "other"
+theme = "statistics"
+color = "#1971c2"
+icon = "chart-column"
+shape = "area"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Әлем елдері облыстарының көрсеткіштері"
+ru = "Показатели областей стран мира"
+en = "Indicators of regions of countries"
+
+[about]
+kk = "190-нан астам елдің облыстары, штаттары мен провинциялары: халық пен тығыздық барлық жерде, ЖІӨ, жұмыссыздық, өмір сүру ұзақтығы, дәрігерлер мен төсектер — дерек ашық жарияланған елдерде. Шекаралар — OpenStreetMap, ешкімнің ұстанымын білдірмейді."
+ru = "Области, штаты и провинции более чем 190 стран: население и плотность везде, ВВП, безработица, продолжительность жизни, врачи и койки — там, где эти данные открыты. Границы — OpenStreetMap, ничьей позиции не выражают."
+en = "Regions, states and provinces of more than 190 countries: people and density everywhere, GDP, unemployment, life expectancy, doctors and beds where these numbers are open. The borders are those of OpenStreetMap and express nobody's position."
+
+[license]
+id = "ODbL-1.0"
+attribution = "© OpenStreetMap contributors; Kontur Population, CC BY 4.0; OECD, Regions and Cities, CC BY 4.0; DOSE V2.18, Wenz et al., PIK, CC BY 4.0"
+url = "https://www.openstreetmap.org/copyright"
+store = true
+redistribute = true
+commercial = true
+notice = "Numbers of the OECD and of DOSE were matched with the borders by their names and codes and rounded."
+
+# Not used: the file is made from the maps.
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1d"
+
+[mapping]
+id = "id"
+name = { kk = "name_kk", ru = "name_ru", en = "name_en" }
+category = "country"
+
+[[mapping.props]]
+id = "iso"
+path = "iso"
+names = { kk = "ISO 3166-2 коды", ru = "Код ISO 3166-2", en = "ISO 3166-2 code" }
+
+[[mapping.props]]
+id = "year"
+path = "year"
+names = { kk = "Жыл", ru = "Год", en = "Year" }
+
+[[mapping.props]]
+id = "area"
+path = "area"
+unit = "km2"
+names = { kk = "Құрлық ауданы", ru = "Площадь суши", en = "Land area" }
+
+[[mapping.props]]
+id = "lon"
+path = "lon"
+names = { kk = "Бойлық", ru = "Долгота", en = "Longitude" }
+
+[[mapping.props]]
+id = "lat"
+path = "lat"
+names = { kk = "Ендік", ru = "Широта", en = "Latitude" }
+
+[[mapping.props]]
+id = "object"
+path = "object"
+names = { kk = "Карта нысаны", ru = "Объект карты", en = "Object of the map" }
+
+[[mapping.props]]
+id = "population"
+path = "population"
+names = { kk = "Халық, баға", ru = "Население, оценка", en = "Population, estimate" }
+
+[[mapping.props]]
+id = "density"
+path = "density"
+unit = "per_km2"
+names = { kk = "Халық тығыздығы, баға", ru = "Плотность населения, оценка", en = "Population density, estimate" }
+
+[[mapping.props]]
+id = "gdp_per_person"
+path = "gdp_per_person"
+unit = "USD"
+names = { kk = "Жан басына шаққандағы ЖІӨ, СҚП", ru = "ВВП на душу населения, ППС", en = "GDP per person, PPP" }
+
+[[mapping.props]]
+id = "gdp_usd"
+path = "gdp_usd"
+unit = "USD"
+names = { kk = "Жан басына шаққандағы ӨЖӨ, АҚШ доллары", ru = "Региональный продукт на душу, доллары США", en = "Regional product per person, US dollars" }
+
+[[mapping.props]]
+id = "life_expectancy"
+path = "life_expectancy"
+unit = "years"
+names = { kk = "Күтілетін өмір сүру ұзақтығы", ru = "Ожидаемая продолжительность жизни", en = "Life expectancy" }
+
+[[mapping.props]]
+id = "unemployment"
+path = "unemployment"
+unit = "%"
+names = { kk = "Жұмыссыздық деңгейі", ru = "Уровень безработицы", en = "Unemployment rate" }
+
+[[mapping.props]]
+id = "doctors"
+path = "doctors"
+unit = "per_1000"
+names = { kk = "Дәрігерлер", ru = "Врачи", en = "Doctors" }
+
+[[mapping.props]]
+id = "beds"
+path = "beds"
+unit = "per_1000"
+names = { kk = "Аурухана төсектері", ru = "Больничные койки", en = "Hospital beds" }
+
+[statistics]
+territories = "regions"
+
+[[statistics.tables]]
+id = "population"
+page = "https://data.humdata.org/dataset/kontur-population-dataset"
+sheet = "population"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 0
+total = true
+about = { kk = "Шекара ішіндегі 400 м алтыбұрыштардың қосындысы (Kontur, 2026 жылғы желтоқсан). Санақ қорытындысы емес.", ru = "Сумма шестиугольников по 400 м внутри границы (Kontur, декабрь 2026 года). Это не результат переписи.", en = "Sum of hexagons of 400 m inside the border (Kontur, December 2026). Not a result of a census." }
+
+[[statistics.tables]]
+id = "density"
+page = "https://data.humdata.org/dataset/kontur-population-dataset"
+sheet = "density"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 1
+about = { kk = "Халық бағасы ÷ шекара ішіндегі құрлық ауданы. Көлдер кіреді, теңіз кірмейді.", ru = "Оценка населения ÷ площадь суши внутри границы. Озёра входят, море нет.", en = "Estimated population ÷ land inside the border. With lakes, without the sea." }
+
+[[statistics.tables]]
+id = "gdp_per_person"
+page = "https://data-explorer.oecd.org/"
+sheet = "gdp_per_person"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 0
+about = { kk = "Ағымдағы бағамен, сатып алу қабілетінің паритеті бойынша. ЭЫДҰ.", ru = "В текущих ценах по паритету покупательной способности. ОЭСР.", en = "At current prices and purchasing power parity. OECD." }
+
+[[statistics.tables]]
+id = "gdp_usd"
+page = "https://doi.org/10.5281/zenodo.24525752"
+sheet = "gdp_usd"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 0
+about = { kk = "Ағымдағы бағамен, нарықтық бағам бойынша. Ұлттық статистикадан жиналған DOSE дерекқоры; соңғы жылдары болмауы мүмкін.", ru = "В текущих ценах по рыночному курсу. База DOSE, собранная из национальной статистики; последних лет может не быть.", en = "At current prices and market rates. DOSE, collected from national statistics; the last years may be missing." }
+
+[[statistics.tables]]
+id = "life_expectancy"
+page = "https://data-explorer.oecd.org/"
+sheet = "life_expectancy"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 1
+about = { kk = "Туған кезде, екі жыныс. ЭЫДҰ.", ru = "При рождении, оба пола. ОЭСР.", en = "At birth, both sexes. OECD." }
+
+[[statistics.tables]]
+id = "unemployment"
+page = "https://data-explorer.oecd.org/"
+sheet = "unemployment"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 1
+about = { kk = "15 жастан асқан жұмыс күшіндегі үлесі. ЭЫДҰ.", ru = "Доля в рабочей силе от 15 лет. ОЭСР.", en = "Share of the labour force of 15 years and over. OECD." }
+
+[[statistics.tables]]
+id = "doctors"
+page = "https://data-explorer.oecd.org/"
+sheet = "doctors"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 2
+about = { kk = "1000 тұрғынға. ЭЫДҰ.", ru = "На 1000 жителей. ОЭСР.", en = "Per 1000 people. OECD." }
+
+[[statistics.tables]]
+id = "beds"
+page = "https://data-explorer.oecd.org/"
+sheet = "beds"
+layout = "years"
+from = 2005
+period = "year"
+decimals = 2
+about = { kk = "1000 тұрғынға. ЭЫДҰ.", ru = "На 1000 жителей. ОЭСР.", en = "Per 1000 people. OECD." }

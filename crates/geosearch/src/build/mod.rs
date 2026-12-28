@@ -1,18 +1,21 @@
 //! Builds `search.jgf` from `features.jgf`.
 
 mod read;
+mod spill;
 mod streets;
 mod write;
 
 use crate::area::AreaBuilder;
 use crate::format::*;
+use crate::index::UNIT_SIZE;
 use crate::lexicon;
 use crate::text::{self, Kind};
 use geocore::{BBox, Class, Coord, Layer};
 use geoformat::features::FeatureFile;
-use read::{Names, Object, Source};
+use rayon::prelude::*;
+use read::{Names, Object, Packed, Rings, Signs, Source};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// What the index holds.
@@ -32,6 +35,7 @@ pub struct Stats {
     pub crossings: u64,
     pub terms: u64,
     pub postings: u64,
+    pub postcodes: u64,
     pub bytes: u64,
 }
 
@@ -41,14 +45,31 @@ struct Draft {
     class: Class,
     at: Coord,
     bbox: Option<BBox>,
-    names: Names,
+    names: Packed,
     rank: f32,
     parent: u32,
     zone: u32,
-    house: Option<String>,
-    categories: Vec<u16>,
+    house: Option<Box<str>>,
+    categories: Box<[u16]>,
     /// Role words of all names; filled by [`Builder::index_content`].
     kinds: u32,
+}
+
+/// The names an object is known by here; the others are only for finding it.
+fn own(names: &Packed) -> impl Iterator<Item = (u8, &str)> {
+    names.iter().filter(|n| n.0 != NAME_OTHER)
+}
+
+/// Has the settlement a name of the border without a word of its own in it?
+/// "Kansas City" is not Kansas.
+fn is_called(settlement: &Packed, border: &Packed) -> bool {
+    own(settlement).any(|(_, n)| {
+        let n = text::analyze(n);
+        own(border).any(|(_, b)| {
+            let b = text::analyze(b);
+            n.content() == b.content() && n.kinds & !b.kinds == 0
+        })
+    })
 }
 
 fn is_settlement(c: Class) -> bool {
@@ -66,7 +87,7 @@ pub fn build(
     progress: &(dyn Fn(&str, f32) + Sync),
 ) -> anyhow::Result<Stats> {
     let file = FeatureFile::open(features)?;
-    let mut src = read::read(&file, progress)?;
+    let mut src = read::read(&file, folder(out), progress)?;
     drop(file);
     let mut b = Builder {
         stats: Stats {
@@ -79,13 +100,20 @@ pub fn build(
     progress("places", 0.0);
     b.add_places(&mut src);
     progress("streets", 0.0);
-    let streets = b.add_streets(&mut src);
+    let mut streets = b.add_streets(&mut src);
     progress("addresses", 0.0);
+    b.sort_by_cell();
     let houses = b.match_houses(&src, &streets);
-    b.add_objects(&mut src, &houses);
+    // Now with the streets that only addresses know.
+    b.sort_by_cell();
+    b.add_objects(&mut src, &houses)?;
+    // Only for finding the street of an address.
+    (b.by_content, b.by_cell) = (HashMap::new(), HashMap::new());
+    streets.forget_points();
     b.stats.houses = houses.iter().filter(|h| **h != NONE).count() as u64;
+    b.docs.par_iter_mut().for_each(drop_known_spellings);
     progress("write", 0.0);
-    b.write(out, meta, &src, &streets, &houses)?;
+    b.write(out, meta, &mut src, &streets, houses)?;
     progress("write", 1.0);
     Ok(b.stats)
 }
@@ -95,15 +123,39 @@ struct Builder {
     docs: Vec<Draft>,
     areas: AreaBuilder,
     /// Areas whose box touches a coarse cell.
-    area_cells: HashMap<(i32, i32), Vec<u32>>,
+    area_cells: Cells<u32>,
     places: Vec<Place>,
+    /// Documents with a border of their own.
+    bordered: HashSet<u32>,
     /// Streets, places and suburbs by the own words of their names.
     by_content: HashMap<String, Vec<u32>>,
+    /// The same for names that many have, by coarse cell, see [`reach`].
+    by_cell: HashMap<String, Cells<u32>>,
+    /// [`Builder::places`] that may claim a point of a coarse cell.
+    near: Cells<Place>,
     stats: Stats,
 }
 
 /// Coarse cell of the area lookup, 0.1 degree.
 const AREA_CELL: i32 = 1_000_000;
+
+/// What a coarse cell has, in the order of the whole list.
+type Cells<T> = HashMap<(i32, i32), Vec<T>>;
+
+/// Coarse cells from which something may be nearer than so many metres.
+fn reach(b: &BBox, metres: f64) -> impl Iterator<Item = (i32, i32)> + use<> {
+    const WORLD: f64 = 1_800_000_000.0;
+    let high = metres / METRES + 10.0;
+    let lat = f64::from(b.min.lat.unsigned_abs().max(b.max.lat.unsigned_abs()));
+    // The distance on the plane is measured at one of the two latitudes.
+    let k = ((lat + high) / 1e7).min(90.0).to_radians().cos();
+    let wide = high / k.max(1e-6);
+    let low = |v: i32, d: f64| ((f64::from(v) - d).max(-WORLD) as i32).div_euclid(AREA_CELL);
+    let top = |v: i32, d: f64| ((f64::from(v) + d).min(WORLD) as i32).div_euclid(AREA_CELL);
+    let (x0, x1) = (low(b.min.lon, wide), top(b.max.lon, wide));
+    let (y0, y1) = (low(b.min.lat, high), top(b.max.lat, high));
+    (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+}
 
 fn grid(c: Coord, step: i32) -> (i32, i32) {
     (c.lon.div_euclid(step), c.lat.div_euclid(step))
@@ -146,14 +198,16 @@ impl Builder {
         out.into_iter().map(|h| (h.level, h.doc)).collect()
     }
 
-    /// The settlement of a point: by its border when there is one, else by
-    /// the nearest settlement whose assumed radius reaches the point.
+    /// The settlement of a point, see [`settlement_at`].
     fn settlement(&self, p: Coord, around: &[(u32, u32)]) -> Option<u32> {
-        around
+        let town = around
             .iter()
             .find(|a| is_settlement(self.doc(a.1).class))
-            .map(|a| a.1)
-            .or_else(|| nearest_place(&self.places, p))
+            .map(|a| a.1);
+        let near = self.near.get(&grid(p, AREA_CELL));
+        settlement_at(near.map_or(&[], |n| n), p, town, &|d| {
+            self.bordered.contains(&d)
+        })
     }
 
     /// Parent and zone of something that stands at `p`.
@@ -176,19 +230,16 @@ impl Builder {
         let mut seen: HashMap<(String, i32, i32), u32> = HashMap::new();
         let mut places = std::mem::take(&mut src.places);
         places.retain(|p| !p.names.is_empty());
-        places.sort_by(|a, b| {
-            place_rank(b)
-                .total_cmp(&place_rank(a))
-                .then(a.id.cmp(&b.id))
-        });
+        places.sort_by(|a, b| b.rank.total_cmp(&a.rank).then(a.id.cmp(&b.id)));
         let mut same: HashMap<String, Vec<u32>> = HashMap::new();
         let mut population = Vec::new();
-        for p in places {
-            let first = text::analyze(&p.names[0].1);
+        for mut p in places {
+            let mut names = p.names.unpack();
+            let first = text::analyze(&names[0].1);
             // "1 микрорайон" and "1 квартал" are two places.
             let numbered = first.words.iter().any(|w| w.number);
             let key = if numbered {
-                text::normalize(&p.names[0].1)
+                text::normalize(&names[0].1)
             } else {
                 first.content()
             };
@@ -203,29 +254,25 @@ impl Builder {
                     Class::REGION | Class::DISTRICT | Class::PEAK | Class::MOUNTAIN_PASS
                 )
             {
-                let names = p.names;
-                merge_names(&mut self.docs[t as usize].names, names);
+                self.add_names(t, names);
                 continue;
             }
-            let rank = place_rank(&p);
             population.push(p.population);
-            let mut p = p;
             if is_settlement(p.class) {
-                let old = p
-                    .names
+                let old = names
                     .iter()
+                    .filter(|n| n.0 != NAME_OTHER)
                     .flat_map(|n| lexicon::former_names(&text::analyze(&n.1).content()))
                     .map(|n| (NAME_ALT, (*n).to_owned()))
                     .collect();
-                merge_names(&mut p.names, old);
+                merge_names(&mut names, old);
             }
-            let i = self.push(draft(p, rank));
-            seen.insert((key.clone(), g.0, g.1), i);
-            let names = self.doc(i).names.clone();
-            let mut keys: Vec<_> = names
-                .iter()
-                .map(|n| text::analyze(&n.1).content())
+            p.names = names.into();
+            let mut keys: Vec<_> = (own(&p.names))
+                .map(|n| text::analyze(n.1).content())
                 .collect();
+            let i = self.push(draft(p));
+            seen.insert((key.clone(), g.0, g.1), i);
             keys.sort();
             keys.dedup();
             for k in keys {
@@ -241,12 +288,14 @@ impl Builder {
             let Some(head) = probe.heads.first() else {
                 continue;
             };
-            let kinds = b.names.iter().fold(0, |k, n| k | text::analyze(&n.1).kinds);
+            let kinds = own(&b.names).fold(0, |k, n| k | text::analyze(n.1).kinds);
             let unit = kinds & (Kind::Region.bit() | Kind::District.bit()) != 0;
-            let mut twins: Vec<u32> = b
-                .names
-                .iter()
-                .filter_map(|n| same.get(&text::analyze(&n.1).content()))
+            // A region this large is no village, whatever they are called, and a
+            // city only by its very name, like «Москва».
+            let large = streets::metres(b.bbox.min, b.bbox.max) >= UNIT_SIZE;
+            let region = matches!(b.level, 3..=4) && large;
+            let mut twins: Vec<u32> = own(&b.names)
+                .filter_map(|n| same.get(&text::analyze(n.1).content()))
                 .flatten()
                 .copied()
                 .filter(|&i| {
@@ -255,6 +304,8 @@ impl Builder {
                         Class::REGION => matches!(b.level, 3..=4),
                         Class::DISTRICT => b.level >= 5,
                         Class::COUNTRY => b.level == 2,
+                        Class::VILLAGE | Class::HAMLET if region => false,
+                        c if is_settlement(c) && region => !unit && is_called(&d.names, &b.names),
                         c => is_settlement(c) && !unit && b.level > 2,
                     };
                     let inside = probe.view().contains(head, d.at);
@@ -274,7 +325,7 @@ impl Builder {
                     for &t in &twins[1..] {
                         // The other label of the same unit.
                         if matches!(self.doc(t).class, Class::REGION | Class::DISTRICT) {
-                            self.docs[t as usize].names.clear();
+                            self.docs[t as usize].names = Packed::default();
                         }
                     }
                     i
@@ -290,30 +341,33 @@ impl Builder {
                     self.push(Draft {
                         id: b.id,
                         class,
-                        at: b.bbox.center(),
+                        at: read::inside_largest(&b.polygons).unwrap_or(b.bbox.center()),
                         bbox: None,
-                        names: Vec::new(),
+                        names: Packed::default(),
                         rank,
                         parent: NONE,
                         zone: NONE,
                         house: None,
-                        categories: Vec::new(),
+                        categories: Box::default(),
                         kinds: 0,
                     })
                 }
             };
-            let d = &mut self.docs[doc as usize];
-            let mut names = b.names;
-            if is_settlement(d.class) {
+            let mut names = b.names.unpack();
+            if is_settlement(self.doc(doc).class) {
                 // «Павлодар Қ.Ә.» is the unit, not a name for the town.
-                names.iter_mut().for_each(|n| n.0 = NAME_ALT);
+                names
+                    .iter_mut()
+                    .filter(|n| n.0 != NAME_OTHER)
+                    .for_each(|n| n.0 = NAME_ALT);
             }
-            merge_names(&mut d.names, names);
-            d.bbox = Some(b.bbox);
+            self.add_names(doc, names);
+            self.docs[doc as usize].bbox = Some(b.bbox);
             // The first border of a unit is its widest one.
             own_level.entry(doc).or_insert(u32::from(b.level));
             self.areas.add(doc, u32::from(b.level), &b.polygons);
         }
+        self.bordered = self.areas.heads.iter().map(|h| h.doc).collect();
         for (i, h) in self.areas.heads.iter().enumerate() {
             let (a, b) = (
                 grid(Coord::new(h.min[0], h.min[1]), AREA_CELL),
@@ -344,6 +398,12 @@ impl Builder {
             }
         }
         self.places.sort_by_key(|p| (p.lat, p.lon));
+        for p in &self.places {
+            let at = Coord::new(p.lon, p.lat);
+            for cell in reach(&BBox { min: at, max: at }, p.radius.into()) {
+                self.near.entry(cell).or_default().push(*p);
+            }
+        }
         self.stats.areas = self.areas.heads.len() as u64;
         // Parents: areas first, since zones look at the parents of areas.
         for i in 0..self.docs.len() as u32 {
@@ -375,12 +435,15 @@ impl Builder {
         }
     }
 
+    fn add_names(&mut self, doc: u32, more: Names) {
+        let mut names = self.doc(doc).names.unpack();
+        merge_names(&mut names, more);
+        self.docs[doc as usize].names = names.into();
+    }
+
     fn index_content(&mut self, i: u32) {
-        let names: Vec<_> = self
-            .doc(i)
-            .names
-            .iter()
-            .map(|n| text::analyze(&n.1))
+        let names: Vec<_> = own(&self.doc(i).names)
+            .map(|n| text::analyze(n.1))
             .collect();
         self.docs[i as usize].kinds = names.iter().fold(0, |k, n| k | n.kinds);
         let mut keys: Vec<String> = names.iter().map(text::Name::content).collect();
@@ -391,12 +454,46 @@ impl Builder {
         }
     }
 
+    /// In a large country thousands of streets have the same name: only those
+    /// near a house are worth a look.
+    fn sort_by_cell(&mut self) {
+        const MANY: usize = 16;
+        let many = self.by_content.iter().filter(|c| c.1.len() > MANY);
+        self.by_cell = many
+            .map(|(content, docs)| {
+                let mut cells: Cells<u32> = HashMap::new();
+                for &i in docs {
+                    let d = self.doc(i);
+                    let point = BBox {
+                        min: d.at,
+                        max: d.at,
+                    };
+                    let place = d.class.layer() == Some(Layer::Place);
+                    let b = d.bbox.filter(|_| !place).unwrap_or(point);
+                    for cell in reach(&b, streets::FARTHEST) {
+                        cells.entry(cell).or_default().push(i);
+                    }
+                }
+                (content.clone(), cells)
+            })
+            .collect();
+    }
+
+    /// Documents with this name that may be near a point, in their order.
+    fn namesakes(&self, content: &str, at: Coord) -> &[u32] {
+        let list = match self.by_cell.get(content) {
+            Some(cells) => cells.get(&grid(at, AREA_CELL)),
+            None => self.by_content.get(content),
+        };
+        list.map_or(&[], |l| l)
+    }
+
     /// Organisations, parks, lakes, named buildings.
-    fn add_objects(&mut self, src: &mut Source, houses: &[u32]) {
+    fn add_objects(&mut self, src: &mut Source, houses: &[u32]) -> std::io::Result<()> {
         let mut objects = std::mem::take(&mut src.objects);
         // One source object may come as several classes: the organisation
         // says the most, then the land or water, then the building.
-        objects.sort_by_key(|o| {
+        objects.sort_by_cached_key(|o| {
             let order = match o.class.layer() {
                 Some(Layer::Poi) => 0,
                 Some(Layer::Building) => 2,
@@ -405,12 +502,19 @@ impl Builder {
             (o.id, order)
         });
         objects.dedup_by_key(|o| o.id);
-        let inside = self.buildings_around(src, &objects);
-        for (o, building) in objects.into_iter().zip(inside) {
+        let mut inside = buildings_around(src.rings.take(), &objects)?;
+        // The last ones are taken off first, so the list makes room for the
+        // documents made of it.
+        objects.reverse();
+        inside.reverse();
+        while let Some((o, building)) = objects.pop().zip(inside.pop()) {
+            if objects.len().is_multiple_of(1 << 18) {
+                objects.shrink_to_fit();
+            }
             let (town, zone) = self.locate(o.at);
             // The built-up area of a village under the name of the village.
             if o.class.layer() == Some(Layer::Land) && town != NONE {
-                let key = |n: &Names| n.first().map(|n| text::analyze(&n.1).content());
+                let key = |n: &Packed| n.iter().next().map(|n| text::analyze(n.1).content());
                 if key(&o.names) == key(&self.doc(town).names) {
                     continue;
                 }
@@ -423,57 +527,64 @@ impl Builder {
                     house = o.house.clone();
                 }
             } else if building != NONE {
-                let a = &src.addresses[building as usize];
+                let a = &src.addresses()[building as usize];
                 parent = houses[building as usize];
-                house = Some(src.strings[a.number as usize].clone());
+                house = Some(src.strings[a.number as usize].as_str().into());
             }
             let town_rank = if town == NONE {
                 0.0
             } else {
                 self.doc(town).rank
             };
-            let rank = object_rank(&o) + 0.1 * f64::from(town_rank);
-            let mut d = draft(o, rank);
+            let rank = o.rank;
+            let mut d = draft(o);
+            d.rank = (rank + 0.1 * f64::from(town_rank)) as f32;
             d.parent = parent;
             d.zone = zone;
             d.house = house;
             self.push(d);
             self.stats.objects += 1;
         }
+        Ok(())
     }
+}
 
-    /// For each object without an own address, the addressed building it
-    /// stands in (an exact point-in-polygon test, not the nearest one).
-    fn buildings_around(&self, src: &Source, objects: &[Object]) -> Vec<u32> {
-        const STEP: i32 = 10_000; // about 100 m
-        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-        for (i, o) in objects.iter().enumerate() {
-            if o.street.is_none() && o.class.layer() == Some(Layer::Poi) {
-                cells.entry(grid(o.at, STEP)).or_default().push(i as u32);
-            }
+/// Where a file is or will be.
+fn folder(file: &Path) -> &Path {
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// For each object without an own address, the addressed building it stands
+/// in (an exact point-in-polygon test, not the nearest one).
+fn buildings_around(rings: Option<Rings>, objects: &[Object]) -> std::io::Result<Vec<u32>> {
+    const STEP: i32 = 10_000; // about 100 m
+    let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+    for (i, o) in objects.iter().enumerate() {
+        if o.street.is_none() && o.class.layer() == Some(Layer::Poi) {
+            cells.entry(grid(o.at, STEP)).or_default().push(i as u32);
         }
-        let mut out = vec![NONE; objects.len()];
-        for (i, a) in src.addresses.iter().enumerate() {
-            let ring = &src.rings[a.ring.0 as usize..][..usize::from(a.ring.1)];
-            if ring.len() < 3 {
-                continue;
-            }
-            let b = BBox::of(ring.iter().copied());
-            let (lo, hi) = (grid(b.min, STEP), grid(b.max, STEP));
-            for x in lo.0..=hi.0 {
-                for y in lo.1..=hi.1 {
-                    for &o in cells.get(&(x, y)).into_iter().flatten() {
-                        if b.contains(objects[o as usize].at)
-                            && in_ring(ring, objects[o as usize].at)
-                        {
-                            out[o as usize] = i as u32;
-                        }
+    }
+    let mut out = vec![NONE; objects.len()];
+    let Some(rings) = rings else { return Ok(out) };
+    rings.for_each(|i, ring| {
+        if ring.len() < 3 {
+            return;
+        }
+        let b = BBox::of(ring.iter().copied());
+        let (lo, hi) = (grid(b.min, STEP), grid(b.max, STEP));
+        for x in lo.0..=hi.0 {
+            for y in lo.1..=hi.1 {
+                for &o in cells.get(&(x, y)).into_iter().flatten() {
+                    if b.contains(objects[o as usize].at) && in_ring(ring, objects[o as usize].at) {
+                        out[o as usize] = i as u32;
                     }
                 }
             }
         }
-        out
-    }
+    })?;
+    Ok(out)
 }
 
 fn in_ring(ring: &[Coord], p: Coord) -> bool {
@@ -496,20 +607,34 @@ fn region_of(around: &[(u32, u32)]) -> u32 {
     around.iter().find(|a| a.0 <= 6).map_or(NONE, |a| a.1)
 }
 
-fn draft(o: Object, rank: f64) -> Draft {
+fn draft(o: Object) -> Draft {
     Draft {
         id: o.id,
         class: o.class,
         at: o.at,
         bbox: o.bbox,
         names: o.names,
-        rank: rank as f32,
+        rank: o.rank as f32,
         parent: NONE,
         zone: NONE,
         house: None,
         categories: o.categories,
         kinds: 0,
     }
+}
+
+/// Most translations are transliterations with the same key: only spellings
+/// that would not be found otherwise are worth their place.
+fn drop_known_spellings(d: &mut Draft) {
+    if own(&d.names).count() == d.names.iter().count() {
+        return;
+    }
+    let mut seen: HashSet<String> = own(&d.names)
+        .map(|n| text::analyze(n.1).content())
+        .collect();
+    let mut names = d.names.unpack();
+    names.retain(|n| n.0 != NAME_OTHER || seen.insert(text::analyze(&n.1).content()));
+    d.names = names.into();
 }
 
 /// Adds names that are not there yet; a second name in the same language
@@ -527,13 +652,15 @@ fn merge_names(into: &mut Names, from: Names) {
         } else {
             k
         };
-        if into.len() < 12 {
+        let limit = if k == NAME_OTHER { 300 } else { 12 };
+        let same_sort = |n: &&(u8, String)| (n.0 == NAME_OTHER) == (k == NAME_OTHER);
+        if into.iter().filter(same_sort).count() < limit {
             into.push((kind, n));
         }
     }
 }
 
-fn place_rank(p: &Object) -> f64 {
+fn place_rank(p: &Signs) -> f64 {
     let base: f64 = match p.class {
         Class::COUNTRY => 0.85,
         Class::REGION => 0.72,
@@ -546,6 +673,8 @@ fn place_rank(p: &Object) -> f64 {
         Class::HAMLET => 0.22,
         Class::PEAK => 0.12 + unit(p.ele / 7000.0) * 0.2,
         Class::MOUNTAIN_PASS => 0.15,
+        // From 1 km to 3000 km.
+        c if c.is_landform() => 0.16 + 0.13 * (p.size / 1000.0).max(1.0).log10(),
         _ => 0.16,
     };
     // Each tenfold growth of the population adds the same amount.
@@ -557,7 +686,7 @@ fn place_rank(p: &Object) -> f64 {
     unit(base + people + f64::from(u8::from(p.capital)) * 0.1 + f64::from(u8::from(p.known)) * 0.02)
 }
 
-fn object_rank(o: &Object) -> f64 {
+fn object_rank(o: &Signs) -> f64 {
     let base = match o.class {
         Class::AIRPORT => 0.5,
         Class::UNIVERSITY | Class::MALL => 0.32,
@@ -600,5 +729,49 @@ fn object_rank(o: &Object) -> f64 {
     } else {
         0.0
     };
-    unit(base + known + fame + if o.names.is_empty() { -0.05 } else { 0.0 })
+    unit(base + known + fame + if o.named { 0.0 } else { -0.05 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_is_near_reaches_the_cell_of_a_point() {
+        let mut x = 88_172_645_463_325_252u64;
+        let mut random = |low: i64, high: i64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (low + (x % (high - low + 1) as u64) as i64) as i32
+        };
+        let mut near = 0;
+        for i in 0..20_000 {
+            let lat = [0, 480_000_000, -430_000_000, 699_900_000, 890_000_000][i % 5];
+            let lon = [0, 100_000_000, 1_799_000_000, -1_799_000_000][i % 4];
+            let mut corner = |c: Coord, d: i64| {
+                let lat = random(i64::from(c.lat) - d, i64::from(c.lat) + d);
+                let lon = random(i64::from(c.lon) - d, i64::from(c.lon) + d);
+                Coord::new(lon.clamp(-1_800_000_000, 1_800_000_000), lat)
+            };
+            let a = corner(Coord::new(lon, lat), 900_000);
+            let b = BBox::of([a, corner(a, 2_000_000)]);
+            let p = corner(a, 3_000_000);
+            let point = |c: Coord| BBox { min: c, max: c };
+            for (b, far) in [
+                (b, streets::gap(&b, &point(p))),
+                (point(a), streets::metres(a, p)),
+                (point(a), streets::metres(p, a)),
+            ] {
+                for limit in [1_500.0, streets::FARTHEST, MAX_RADIUS] {
+                    if far <= limit {
+                        near += 1;
+                        let cell = grid(p, AREA_CELL);
+                        assert!(reach(&b, limit).any(|c| c == cell), "{b:?} {p:?} {far}");
+                    }
+                }
+            }
+        }
+        assert!(near > 5_000, "{near}");
+    }
 }

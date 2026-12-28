@@ -10,7 +10,7 @@ test.describe.configure({ mode: 'serial' });
 const AT = '#at=43.2389,76.9455,14';
 const [first, second, viewer] = [randomUUID(), randomUUID(), randomUUID()];
 const sheet = (p: Page) => p.locator('#sheet');
-const dialog = (p: Page) => p.locator('dialog');
+const dialog = (p: Page) => p.locator('dialog:not(.jm-dialog--wide)');
 const account = (p: Page) => p.locator('#account-menu');
 
 async function signIn(page: Page, login: string, password: string) {
@@ -82,7 +82,7 @@ test('owner manages users and keys; the audit shows it', async ({ page, browser 
   await signIn(page, 'owner', second);
   await page.locator('#account').click();
   await account(page).getByRole('button', { name: 'Управление' }).click();
-  await expect(page.getByRole('heading', { name: 'Наборы данных' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Обновления', exact: true })).toBeVisible();
   await expect(page.locator('.admin')).toContainText('Казахстан');
 
   await page.getByRole('button', { name: 'Пользователи' }).click();

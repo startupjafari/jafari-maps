@@ -1,20 +1,23 @@
 import { Button, ConfirmDialog, Dialog, IconButton, Note, Select, Skeleton, State, Swatches, TextField } from '@jafari/maps-ui';
-import { Bookmark, Download, Eye, EyeOff, FileUp, Layers, LogIn, Maximize, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bookmark, Download, Eye, EyeOff, FileUp, Layers, LogIn, Maximize, Pencil, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { explain } from '../../lib/errors';
 import { formatCoords } from '../../lib/geo';
 import { type ExportFormat, writeGeoFile } from '../../lib/geofiles';
-import { go } from '../../lib/nav';
+import { go, useNav } from '../../lib/nav';
+import { usePlace } from '../../lib/place';
 import { canEditLayers, useSession } from '../../lib/session';
 import { download } from '../../lib/share';
 import { useStore } from '../../lib/store';
 import { reveal } from '../../map/controller';
 import { openAuth } from '../auth/store';
+import { seek } from '../object/seen';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { AccessDialog } from './AccessDialog';
 import { fail, fitLayer, MB, openFiles, layerOpened } from './actions';
-import { deleteLayer, ensureData, isShown, type LayerStyle, loadLayers, setShown, styled, updateLayer, useLayers, type UserLayer } from './layers';
+import { deleteLayer, ensureData, isShown, type LayerStyle, loadLayers, setAccess, setShown, styled, updateLayer, useLayers, type UserLayer } from './layers';
 import { colorOf, type ColorKey, COLORS, loadPlaces, moveToAccount, type Place, removePlace, updatePlace, usePlaces } from './store';
 
 export default function PlacesSheet({ onClose }: { onClose(): void }) {
@@ -46,6 +49,8 @@ function Places() {
   const { items, error, remote, leftover } = usePlaces((s) => s);
   const [editing, setEditing] = useState<Place | null>(null);
   const [moving, setMoving] = useState(false);
+  const elsewhere = useNav((n) => n.body !== null);
+  const onBody = usePlace();
   if (error) return <Failure error={error} retry={() => void loadPlaces()} />;
   if (!items) return <Loading />;
   return (
@@ -75,18 +80,32 @@ function Places() {
                 type="button"
                 className="row"
                 onClick={() => {
+                  // The card of another body goes there by itself: its zooms are not those of the Earth.
+                  if (elsewhere) seek(p.position);
                   go({ panel: 'here', here: p.position });
-                  reveal(p.position, { force: true });
+                  if (!elsewhere) reveal(p.position, { force: true });
                 }}
               >
                 <span className="bullet" style={{ background: colorOf(p.color) }} aria-hidden />
                 <span className="row__text">
                   <span className="row__title">{p.name}</span>
-                  <span className="row__sub">{p.note || formatCoords(p.position)}</span>
+                  <span className="row__sub">{p.note || (elsewhere ? onBody(p.position, 4) : formatCoords(p.position))}</span>
                 </span>
               </button>
               <IconButton label={`${t.app.edit}: ${p.name}`} icon={Pencil} size={18} onClick={() => setEditing(p)} />
-              <IconButton label={`${t.app.delete}: ${p.name}`} icon={Trash2} size={18} onClick={() => void removePlace(p).catch(fail)} />
+              <IconButton
+                label={`${t.app.delete}: ${p.name}`}
+                icon={Trash2}
+                size={18}
+                onClick={(e) => {
+                  const li = e.currentTarget.closest('li');
+                  const next = li?.nextElementSibling ?? li?.previousElementSibling;
+                  removePlace(p)
+                    // The button goes away with its row: the keyboard stays in the list.
+                    .then(() => (next?.querySelector('button') ?? document.querySelector<HTMLElement>('#sheet h2'))?.focus())
+                    .catch(fail);
+                }}
+              />
             </li>
           ))}
         </ul>
@@ -171,9 +190,9 @@ function LayerList() {
   const t = useT();
   const state = useLayers((s) => s);
   const { items, error, remote } = state;
-  const may = useSession((s) => !s.user || canEditLayers(s.user));
+  const may = useSession((s) => !s.user || canEditLayers(s.user)) || !remote;
   const file = useRef<HTMLInputElement>(null);
-  const [dialog, setDialog] = useState<{ kind: 'style' | 'export' | 'delete'; layer: UserLayer } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'style' | 'export' | 'access' | 'delete'; layer: UserLayer } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   /** Dialogs and fitting need the geometry; a shared layer may not have it yet. */
@@ -204,7 +223,10 @@ function LayerList() {
                   <span className="bullet" style={{ background: l.style.color, opacity: on ? 1 : 0.35 }} aria-hidden />
                   <span className="row__text">
                     <span className="row__title">{l.name}</span>
-                    <span className="row__sub">{t.layers.features(l.count)}</span>
+                    <span className="row__sub">
+                      {t.layers.features(l.count)}
+                      {l.access && (l.access.users ? `, ${t.layers.access.some(l.access.users.length)}` : l.access.role !== 'viewer' && `, ${t.layers.access.short[l.access.role]}`)}
+                    </span>
                   </span>
                   <IconButton
                     label={`${on ? t.layers.hide : t.layers.show}: ${l.name}`}
@@ -220,6 +242,7 @@ function LayerList() {
                 <div className="layer__tools" role="group" aria-label={t.layers.actions(l.name)}>
                   <IconButton label={t.layers.fit} icon={Maximize} size={18} onClick={() => void withData(l, (x) => (setShown(l.id, true), fitLayer(x)))} />
                   {may && <IconButton label={t.layers.style} icon={SlidersHorizontal} size={18} onClick={() => void withData(l, (layer) => setDialog({ kind: 'style', layer }))} />}
+                  {may && l.access && <IconButton label={t.layers.access.title} icon={Users} size={18} onClick={() => setDialog({ kind: 'access', layer: l })} />}
                   <IconButton label={t.layers.export} icon={Download} size={18} onClick={() => void withData(l, (layer) => setDialog({ kind: 'export', layer }))} />
                   {may && <IconButton label={t.app.delete} icon={Trash2} size={18} onClick={() => setDialog({ kind: 'delete', layer: l })} />}
                 </div>
@@ -253,6 +276,7 @@ function LayerList() {
         </p>
       </div>
       {dialog?.kind === 'style' && <StyleDialog layer={dialog.layer} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'access' && <AccessDialog name={dialog.layer.name} access={dialog.layer.access} save={(access) => setAccess(dialog.layer, access!)} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog layer={dialog.layer} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
         <ConfirmDialog
