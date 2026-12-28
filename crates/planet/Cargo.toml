@@ -16,6 +16,7 @@ csv.workspace = true
 geobuild.workspace = true
 geocore.workspace = true
 geoformat.workspace = true
+geosearch.workspace = true
 geosource.workspace = true
 quick-xml.workspace = true
 flate2.workspace = true

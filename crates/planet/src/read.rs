@@ -111,6 +111,8 @@ pub(crate) struct Meaning {
     /// Numbers as stored outside of it mean the same.
     pub valid: (f64, f64),
     pub unit: Option<String>,
+    /// When the product was made, as the label says.
+    pub made: Option<String>,
 }
 
 impl Meaning {
@@ -123,6 +125,7 @@ impl Meaning {
             none: Vec::new(),
             valid: (f64::NEG_INFINITY, f64::INFINITY),
             unit: None,
+            made: None,
         }
     }
 }
@@ -339,6 +342,11 @@ impl Raster {
     /// As the label writes it, if it does.
     pub fn unit(&self) -> Option<&str> {
         self.meaning.unit.as_deref()
+    }
+
+    /// Day when the product was made, if the label says it.
+    pub fn made(&self) -> Option<&str> {
+        self.meaning.made.as_deref()
     }
 
     /// Whole numbers of eight bits: a picture, not a measurement.

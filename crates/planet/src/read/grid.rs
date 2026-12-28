@@ -140,6 +140,26 @@ impl Grid {
         }
     }
 
+    /// The latitude, by its absolute value, down to which a map of this size
+    /// with a pole has all of its cap; `None` for other maps.
+    pub fn reach(&self, width: usize, height: usize) -> Option<f64> {
+        let Self::Stereographic {
+            at, step, radius, ..
+        } = *self
+        else {
+            return None;
+        };
+        let end = |at: f64, step: f64, n: usize| (at + step * (n as f64 - 1.0)).abs();
+        let near = [
+            at.0.abs(),
+            at.1.abs(),
+            end(at.0, step.0, width),
+            end(at.1, step.1, height),
+        ];
+        let near = near.into_iter().fold(f64::INFINITY, f64::min);
+        Some(90.0 - 2.0 * (near / (2.0 * radius)).atan().to_degrees())
+    }
+
     /// Metres between samples along a meridian; for a stereographic map at the
     /// pole.
     pub fn spacing(&self, radius: f64) -> f64 {

@@ -331,7 +331,8 @@ pub fn now() -> String {
     rfc3339(secs)
 }
 
-fn rfc3339(secs: u64) -> String {
+/// Seconds since 1970 as RFC 3339, UTC.
+pub fn rfc3339(secs: u64) -> String {
     // Days to a civil date, counted from 1 March 0000 so that the leap day
     // comes last (Hinnant, "chrono-compatible low-level date algorithms").
     let z = secs / 86_400 + 719_468;

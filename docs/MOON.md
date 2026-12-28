@@ -129,6 +129,8 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
   `scale` = 1, `offset` = 0, число — код класса, брать ближайший отсчёт, не интерполировать.
 - `META` файлов рельефа и чисел: `body`, `frame`, `max_zoom`, `bbox`. `bbox` — квадрат карты в градусах **рамки**, `[-180,-85.05,180,85.05]`; у полярных файлов глубже z4 есть только тайлы, где истинная |широта| ≥ 60°.
 - Слой описывает `planet::build::Layer` (`info` = строка `layers.json`, источники `warp::Sources`, краски `Paint`, `range`, `values`); пишет `Builder::layer`. Слои даёт `planet::science`, файлы пишет `planet::build`.
+- Сборка целиком — `planet::build::recipe::build(&Options, Science, told)`. Наука отдаёт `planet::science::collect(&Shelf, &Body) -> Result<Science>`: `layers` (слои), `texts` (файлы вроде `objects.json`), `sources` (id и версия записей реестра для них).
+  `missions.json` и `ephemeris.json` рецепт пишет сам из `missions::build` и `ephemeris::build`.
 - Имена kk/ru — только из Wikidata (CC0) по номеру справочника МАС (P2824); нет подписи — остаётся латинское имя МАС. Вектор — до z12.
 **Уточнения сервера и пакетов (ветка `moon/offline`).** Формы ответов — как их записал веб (ветка `moon/web`); ниже то, чего там нет.
 
