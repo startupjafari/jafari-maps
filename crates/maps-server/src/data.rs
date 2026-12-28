@@ -8,6 +8,7 @@ use crate::catalog::overview::Overview;
 use crate::checked::Checked;
 use crate::features::FeatureIndex;
 use crate::made::Made;
+use crate::planet::Planet;
 use crate::store::AuditEvent;
 use crate::terrain::{TerrainInfo, TerrainSet};
 use crate::world::{self, World};
@@ -16,7 +17,8 @@ use bytes::Bytes;
 use geobuild::lean::Lean;
 use geobuild::territory::{self, Territory};
 use geobuild::world::Lands;
-use geocore::{BBox, Coord, TileId, WorldPoint};
+use geocore::body::{Body, EARTH};
+use geocore::{BBox, Coord, Frame, TileId, WorldPoint};
 use geoformat::features::FeatureFile;
 use geoformat::{BlobReader, Container, FileKind};
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,9 @@ pub struct Manifest {
     schema: u32,
     pub id: String,
     pub version: String,
+    /// See [`Manifest::body`].
+    #[serde(default)]
+    body: Option<String>,
     pub names: BTreeMap<String, String>,
     /// West, south, east, north in degrees.
     pub bbox: [f64; 4],
@@ -44,6 +49,18 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Whose map it is; one that nobody knows is refused before.
+    pub fn body(&self) -> &'static Body {
+        let named = self.body.as_deref().and_then(Body::by_id);
+        named.unwrap_or(&EARTH)
+    }
+
+    /// Size and sum.
+    pub fn file(&self, name: &str) -> Option<(u64, &str)> {
+        let f = self.files.get(name)?;
+        Some((f.bytes, &f.blake3))
+    }
+
     /// Names and sizes.
     pub fn files(&self) -> impl Iterator<Item = (&str, u64)> {
         self.files.iter().map(|(n, f)| (n.as_str(), f.bytes))
@@ -109,6 +126,12 @@ pub struct DatasetInfo<'a> {
     /// meridian: east is more than 180. Its `bbox` is the whole world round.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<[f64; 4]>,
+    /// Another body than the Earth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<&'static str>,
+    /// The frames there are tiles in, of another body only.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub frames: &'static [&'static str],
 }
 
 self_cell::self_cell!(
@@ -288,6 +311,8 @@ pub struct Dataset {
     pub territory: Option<Arc<Territory>>,
     /// Whose land is where: only in the overview of the world.
     pub lands: Option<Lands>,
+    /// Only of another body than the Earth.
+    pub planet: Option<Planet>,
     /// Changes when the version or its manifest does.
     signature: blake3::Hash,
     /// Its indexes are made when somebody needs them.
@@ -295,6 +320,10 @@ pub struct Dataset {
 }
 
 impl Dataset {
+    pub fn on_earth(&self) -> bool {
+        self.manifest.body() == &EARTH
+    }
+
     /// Whether the indexes that find objects by their ids were opened, or
     /// cannot be.
     fn finds(&self) -> bool {
@@ -337,13 +366,23 @@ impl Dataset {
                 .into_iter()
                 .filter_map(|(c, on)| on.then_some(c))
                 .collect(),
-            terrain: self.terrain.as_ref().map(|t| t.info),
+            terrain: self.terrain.as_ref().map(|t| TerrainInfo {
+                frames: self
+                    .planet
+                    .as_ref()
+                    .map_or(&[], |p| frames(true, p.terrain.iter().map(|t| t.0))),
+                ..t.info
+            }),
             profiles: self
                 .router
                 .as_ref()
                 .map_or_else(Vec::new, routing::Router::profiles),
             composite: false,
             frame: self.frame(),
+            body: (!self.on_earth()).then_some(m.body().id),
+            frames: self.planet.as_ref().map_or(&[], |p| {
+                frames(self.tiles.is_some(), p.tiles.iter().map(|t| t.0))
+            }),
         }
     }
 
@@ -374,6 +413,18 @@ impl Dataset {
     fn area(&self) -> f64 {
         let [w, s, e, n] = self.manifest.bbox;
         (e - w) * (n - s)
+    }
+}
+
+fn frames(main: bool, polar: impl Iterator<Item = Frame>) -> &'static [&'static str] {
+    let polar: Vec<Frame> = polar.collect();
+    let has = |f| polar.contains(&f);
+    match (main, has(Frame::North), has(Frame::South)) {
+        (false, ..) => &[],
+        (_, false, false) => &["main"],
+        (_, true, false) => &["main", "north"],
+        (_, false, true) => &["main", "south"],
+        (_, true, true) => &["main", "north", "south"],
     }
 }
 
@@ -427,6 +478,14 @@ fn parse_manifest(id: &str, version: &str, text: &str) -> anyhow::Result<Manifes
         m.id,
         m.version
     );
+    if let Some(body) = &m.body {
+        ensure!(Body::by_id(body).is_some(), "a map of an unknown body");
+        let earth = m.body() == &EARTH;
+        ensure!(
+            earth || id != territory::BASE,
+            "the overview of the world is of the Earth"
+        );
+    }
     let [w, s, e, n] = m.bbox;
     // Written so that NaN fails too.
     ensure!(
@@ -533,27 +592,34 @@ fn load(
             });
         }
     }
-    open("graph.jgf", &mut |p, _| {
-        router = Some(routing::Router::open(p)?);
-        Ok(())
-    });
+    // Roads, countries and the map of the whole world are of the Earth.
+    let earth = m.body() == &EARTH;
+    if earth {
+        open("graph.jgf", &mut |p, _| {
+            router = Some(routing::Router::open(p)?);
+            Ok(())
+        });
+    }
     open("terrain.jgf", &mut |p, sum| {
         terrain = Some(TerrainSet::open(p, sum)?);
         Ok(())
     });
-    let mut place = None;
-    open(territory::FILE, &mut |p, _| {
-        place = Some(Arc::new(Territory::read(p)?));
-        Ok(())
-    });
-    let mut lands = None;
-    open(Lands::FILE, &mut |p, _| {
-        lands = Some(Lands::read(p)?);
-        Ok(())
-    });
+    let (mut place, mut lands) = (None, None);
+    if earth {
+        open(territory::FILE, &mut |p, _| {
+            place = Some(Arc::new(Territory::read(p)?));
+            Ok(())
+        });
+        open(Lands::FILE, &mut |p, _| {
+            lands = Some(Lands::read(p)?);
+            Ok(())
+        });
+    }
+    let planet = (!earth).then(|| Planet::open(&m, &mut open));
     let [w, s, e, n] = m.bbox;
     let dataset = Dataset {
         lands,
+        planet,
         territory: place,
         on_demand: AtomicBool::new(false),
         bbox: BBox {
@@ -673,7 +739,7 @@ impl Catalog {
                 .iter()
                 .filter(|(id, _)| *id != territory::BASE)
                 .filter_map(|(_, s)| s.current.clone())
-                .filter(|d| d.territory.is_some())
+                .filter(|d| d.territory.is_some() && d.on_earth())
                 .collect();
             (base, members)
         };
@@ -693,19 +759,43 @@ impl Catalog {
         *self.world.write().unwrap_or_else(|e| e.into_inner()) = new;
     }
 
-    /// Current versions, smallest area first. The overview of the world is
-    /// not a map to choose and only found by its name.
+    /// Current versions of maps of the Earth, smallest area first. The overview
+    /// of the world is not a map to choose and only found by its name. Whatever
+    /// asks for no dataset by name means the Earth, so other bodies are apart:
+    /// [`Catalog::planets`].
     pub fn all(&self) -> Vec<Arc<Dataset>> {
         let mut v: Vec<_> = self
             .read()
             .iter()
             .filter(|(id, _)| !world::hidden(id))
             .filter_map(|(_, s)| s.current.clone())
+            .filter(|d| d.on_earth())
             .collect();
         v.sort_by(|a, b| a.area().total_cmp(&b.area()));
         v
     }
 
+    /// Current versions of maps of other bodies, by their names.
+    pub fn planets(&self) -> Vec<Arc<Dataset>> {
+        let slots = self.read();
+        let all = slots.values().filter_map(|s| s.current.clone());
+        all.filter(|d| !d.on_earth()).collect()
+    }
+
+    /// The map of a body; of several the one with the name of the body.
+    pub fn planet(&self, body: &str) -> Option<Arc<Dataset>> {
+        let mut all = self.planets();
+        all.retain(|d| d.manifest.body().id == body);
+        all.sort_by_key(|d| d.manifest.id != body);
+        all.into_iter().next()
+    }
+
+    /// The directory of a version.
+    pub fn path(&self, d: &Dataset) -> PathBuf {
+        self.dir.join(&d.manifest.id).join(&d.manifest.version)
+    }
+
+    /// A dataset of any body.
     pub fn get(&self, id: &str) -> Option<Arc<Dataset>> {
         self.read().get(id)?.current.clone()
     }
@@ -1306,7 +1396,9 @@ impl Catalog {
     fn build_indexes(self: &Arc<Self>) {
         let mut all = self.all();
         all.extend(self.get(territory::BASE));
-        let used: Vec<String> = if all.len() <= INDEXED_AT_ONCE {
+        // Small, and not counted with the countries.
+        let planets = self.planets();
+        let mut used: Vec<String> = if all.len() <= INDEXED_AT_ONCE {
             all.iter().flat_map(|d| self.index(d)).collect()
         } else {
             let names = |d: &Arc<Dataset>| {
@@ -1317,6 +1409,7 @@ impl Catalog {
             };
             all.iter().flat_map(names).collect()
         };
+        used.extend(planets.iter().flat_map(|d| self.index(d)));
         // Indexes of versions that are gone; open mappings stay valid.
         for e in std::fs::read_dir(&self.index_dir)
             .into_iter()

@@ -10,8 +10,12 @@ publish.workspace = true
 
 [dependencies]
 geocore.workspace = true
+geoformat.workspace = true
+geosource.workspace = true
 blake3.workspace = true
 flate2.workspace = true
+rusqlite = { workspace = true, features = ["limits", "hooks"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

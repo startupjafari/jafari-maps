@@ -270,7 +270,7 @@ pub async fn ground(
         }
         None => {
             let id = q.dataset.as_deref();
-            let has: fn(&Dataset) -> bool = |d| d.terrain.is_some();
+            let has: fn(&Dataset) -> bool = |d| d.terrain.is_some() && d.on_earth();
             let mut high = candidates(&app, id, None, has, "no_terrain_data")?.0;
             let [w, s, e, n] = r.bbox;
             let over = |d: &Arc<Dataset>| {

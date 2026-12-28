@@ -65,6 +65,8 @@ pub struct GeoTiff {
     deflate: bool,
     predictor: bool,
     nodata: Option<f32>,
+    /// Numbers farther from zero are no data.
+    most: f32,
     /// Offset and stored length, row by row.
     blocks: Vec<(u64, usize)>,
     /// Longitude and latitude of the centre of the north-west pixel, degrees.
@@ -174,7 +176,7 @@ fn directory(f: &mut (impl Read + Seek), len: u64, skip: usize) -> Result<(Ifd, 
         // Only what is used below: a file cannot make us read more.
         let used = [
             254, 256, 257, 258, 259, 277, 284, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735,
-            42113,
+            34736, 42113,
         ];
         let size = match kind {
             _ if !used.contains(&tag) => continue,
@@ -273,7 +275,8 @@ pub fn part_of_level(head: &[u8], len: u64, reduced: usize) -> Result<std::ops::
 }
 
 /// Position of the first pixel's centre and the steps, in degrees.
-fn georeference(ifd: &Ifd) -> Result<((f64, f64), (f64, f64))> {
+/// `sphere`: the radius of another body, whose degrees have no code of EPSG.
+fn georeference(ifd: &Ifd, sphere: Option<f64>) -> Result<((f64, f64), (f64, f64))> {
     let keys = ifd
         .whole(34735)
         .ok_or(TiffError::Unsupported("no georeference"))?;
@@ -286,7 +289,25 @@ fn georeference(ifd: &Ifd) -> Result<((f64, f64), (f64, f64))> {
             .find(|k| k[0] == id)?;
         (entry[1] == 0).then_some(entry[3])
     };
-    if key(1024) != Some(2) || key(2048) != Some(4326) {
+    // The half axes, equal within a millionth, are among the numbers.
+    let axis = |id: u64| {
+        let entry = keys
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .skip(1)
+            .find(|k| k[0] == id)?;
+        let at = usize::try_from(entry[3]).ok()?;
+        (entry[1] == 34736).then(|| ifd.real(34736)?.get(at).copied())?
+    };
+    let known = match sphere {
+        None => key(2048) == Some(4326),
+        Some(r) => {
+            let same = |a: f64| (a - r).abs() <= r * 1e-6;
+            axis(2057).is_some_and(same) && axis(2058).is_none_or(same)
+        }
+    };
+    if key(1024) != Some(2) || !known {
         return Err(TiffError::Unsupported("coordinates other than WGS 84"));
     }
     let (Some(scale), Some(tie)) = (ifd.real(33550), ifd.real(33922)) else {
@@ -360,6 +381,21 @@ impl GeoTiff {
         Self::open_as(path, reduced, height)
     }
 
+    /// Numbers or a picture of another body, in degrees on a sphere of this
+    /// radius; the numbers may be anything, not only heights.
+    pub fn open_on(path: &Path, radius: f64, reduced: usize) -> Result<Self> {
+        let any = |ifd: &Ifd| height(ifd).or_else(|_| colors(ifd));
+        let mut t = Self::open_with(path, reduced, any, Some(radius))?;
+        t.most = f32::MAX;
+        Ok(t)
+    }
+
+    /// Whether [`GeoTiff::read_block`] reads it, and not
+    /// [`GeoTiff::read_colors`].
+    pub fn is_numbers(&self) -> bool {
+        self.pixel == Pixel::Height
+    }
+
     /// A picture: uint8 or uint16, one channel or several.
     pub fn open_colors(path: &Path) -> Result<Self> {
         Self::open_as(path, 1, colors)
@@ -371,6 +407,15 @@ impl GeoTiff {
     }
 
     fn open_as(path: &Path, reduced: usize, pixel: fn(&Ifd) -> Result<Pixel>) -> Result<Self> {
+        Self::open_with(path, reduced, pixel, None)
+    }
+
+    fn open_with(
+        path: &Path,
+        reduced: usize,
+        pixel: impl Fn(&Ifd) -> Result<Pixel>,
+        sphere: Option<f64>,
+    ) -> Result<Self> {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
         let (first, _) = directory(&mut file, len, 0)?;
@@ -413,7 +458,7 @@ impl GeoTiff {
             None => None,
         };
         // The first pixel of a copy covers several of the full image.
-        let (origin, step) = georeference(&first)?;
+        let (origin, step) = georeference(&first, sphere)?;
         let half = (reduced as f64 - 1.0) / 2.0;
         let origin = (origin.0 + half * step.0, origin.1 - half * step.1);
         let step = (step.0 * reduced as f64, step.1 * reduced as f64);
@@ -427,6 +472,7 @@ impl GeoTiff {
             deflate,
             predictor,
             nodata,
+            most: MAX_HEIGHT,
             blocks,
             origin,
             step,
@@ -560,7 +606,7 @@ impl GeoTiff {
             }
         }
         for v in &mut out {
-            if self.nodata == Some(*v) || !(-MAX_HEIGHT..=MAX_HEIGHT).contains(v) {
+            if self.nodata == Some(*v) || !(-self.most..=self.most).contains(v) {
                 *v = f32::NAN;
             }
         }
@@ -895,6 +941,7 @@ mod tests {
             deflate: true,
             predictor: true,
             nodata: None,
+            most: MAX_HEIGHT,
             blocks: vec![(0, bomb.len())],
             origin: (0.0, 0.0),
             step: (0.1, 0.1),
