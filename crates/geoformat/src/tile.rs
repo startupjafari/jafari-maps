@@ -74,6 +74,8 @@ pub mod keys {
     /// the overview of the world (Str).
     pub const LEFT: &str = "l";
     pub const RIGHT: &str = "r";
+    /// Size of a landform of another body, metres (Int).
+    pub const DIAMETER: &str = "diameter_m";
     /// On a border: the source calls this stretch disputed or not final (Int 1).
     pub const DISPUTED: &str = "dsp";
 }

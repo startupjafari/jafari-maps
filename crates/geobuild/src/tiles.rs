@@ -354,6 +354,12 @@ fn first_zoom(f: &Feature, survey: &Survey, max: u8) -> u8 {
                 (first && f.class == Class::CITY).then_some(3)
             })
             .unwrap_or(base),
+        // Whoever writes the names of a body knows its size: `Body::name_zoom`.
+        c if c.is_landform() => f
+            .attrs
+            .get("min_zoom")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(base),
         // Lakes appear when large enough, whatever the zoom.
         Class::LAKE | Class::RESERVOIR => 2,
         _ => base,
@@ -527,6 +533,13 @@ fn point_attrs(f: &Feature) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     names(&f.attrs, &mut out);
     let rank = match f.class.layer() {
+        Some(Layer::Place) if f.class.is_landform() => {
+            let size = f.attrs.get(keys::DIAMETER).and_then(number);
+            if let Some(d) = size {
+                out.push((keys::DIAMETER.into(), Value::Int(d.round() as i64)));
+            }
+            return out;
+        }
         Some(Layer::Place) => place_rank(f),
         Some(Layer::Poi) => poi_rank(f),
         _ => {
