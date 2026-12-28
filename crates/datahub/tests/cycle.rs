@@ -518,8 +518,10 @@ fn answering(answer: impl Fn(&str) -> String + Send + 'static) -> (SocketAddr, A
                 head.push(b[0]);
             }
             let head = String::from_utf8(head).unwrap().to_lowercase();
-            let _ = c.write_all(answer(&head).as_bytes());
+            let answer = answer(&head);
+            // First: whoever has the answer looks at what was asked.
             seen.lock().unwrap().push(head);
+            let _ = c.write_all(answer.as_bytes());
         }
     });
     (addr, asked)
