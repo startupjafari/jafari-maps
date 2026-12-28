@@ -1,29 +1,33 @@
 import type { LngLat } from '@jafari/maps';
 
-/** Places over the ground at even steps of time. */
+/** Places over the ground at even steps of time, as `ephemeris.json` has them. The first and the last row only serve to read between the others. */
 export interface Track {
-  /** ms. */
-  from: number;
+  /** ms, of the first row. */
+  start: number;
   step: number;
-  points: readonly LngLat[];
-  /** Beside every point: how far or how high, metres. */
-  far: readonly number[] | null;
+  lon: readonly number[];
+  lat: readonly number[];
+  /** Beside every place: how far or how high, km. */
+  km: readonly number[] | null;
 }
 
-const rad = Math.PI / 180;
-const vector = ([lon, lat]: LngLat) => [Math.cos(lat * rad) * Math.cos(lon * rad), Math.cos(lat * rad) * Math.sin(lon * rad), Math.sin(lat * rad)] as const;
+/** Cubic through four even samples, `f` of the way from the second to the third: `cubic` of crates/planet/src/ephemeris.rs. */
+const cubic = (y: readonly number[], f: number) => {
+  const [a, b, c] = [f + 1, f - 1, f - 2];
+  return ((-f * b * c) / 6) * y[0]! + ((a * b * c) / 2) * y[1]! - ((a * f * c) / 2) * y[2]! + ((a * f * b) / 6) * y[3]!;
+};
+const turn = (v: number) => ((((v + 180) % 360) + 360) % 360) - 180;
 
-export const until = (t: Track) => t.from + (t.points.length - 1) * t.step;
+export const since = (t: Track) => t.start + t.step;
+export const until = (t: Track) => t.start + (t.lon.length - 2) * t.step;
 
 /** Where it stands at the moment; `null` where the table says nothing: it is never continued by guess. */
-export function placeAt(t: Track, at: number): { position: LngLat; far: number | null } | null {
-  const x = (at - t.from) / t.step;
-  if (!t.points.length || !(x >= 0) || x > t.points.length - 1) return null;
-  const i = Math.min(Math.floor(x), Math.max(0, t.points.length - 2));
-  const k = x - i;
-  const [a, b] = [t.points[i]!, t.points[i + 1] ?? t.points[i]!];
-  const [p, q] = [vector(a), vector(b)];
-  const [u, v, w] = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
-  const [f, g] = [t.far?.[i], t.far?.[i + 1] ?? t.far?.[i]];
-  return { position: [Math.atan2(v, u) / rad, Math.atan2(w, Math.hypot(u, v)) / rad], far: f === undefined || g === undefined ? null : f + (g - f) * k };
+export function placeAt(t: Track, at: number): { position: LngLat; km: number | null } | null {
+  const x = (at - t.start) / t.step;
+  if (t.lon.length < 4 || !(x >= 1 && x <= t.lon.length - 2)) return null;
+  const i = Math.min(Math.floor(x), t.lon.length - 3);
+  const four = (y: readonly number[]) => y.slice(i - 1, i + 3);
+  const lon = four(t.lon);
+  for (let k = 1; k < 4; k++) lon[k] = lon[k - 1]! + turn(lon[k]! - lon[k - 1]!);
+  return { position: [turn(cubic(lon, x - i)), Math.max(-90, Math.min(90, cubic(four(t.lat), x - i)))], km: t.km && cubic(four(t.km), x - i) };
 }

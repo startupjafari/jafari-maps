@@ -1,0 +1,104 @@
+import type { LngLat } from '@jafari/maps';
+import { Button, Note, Skeleton } from '@jafari/maps-ui';
+import { SunMoon } from 'lucide-react';
+import { useLang } from '../../i18n';
+import { date, num } from '../../i18n/plural';
+import { go } from '../../lib/nav';
+import { Failure } from '../search/SearchSheet';
+import { useBody, useWords } from './body';
+import { phaseName, phaseOf, skyAt, solarTime } from './geo';
+import { useSky } from './moment';
+import { usePlace } from './words';
+
+/** The Sun is half a degree wide: from here down not a point of it is above a level horizon. */
+const EDGE = -0.27;
+
+export const clock = (hours: number) => {
+  const m = Math.floor(hours * 60) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+
+/** Beyond the tables there is no answer, and the span of the tables is said instead of it. */
+export function NoSky() {
+  const c = useWords();
+  const lang = useLang();
+  const { sky, ephemeris } = useBody();
+  if (sky.error) return <Failure error={sky.error} retry={sky.reload} waiting={sky.waiting} />;
+  if (sky.loading) return <Skeleton height={64} />;
+  return <Note>{ephemeris ? c.sky.beyond(date(lang, ephemeris.from), date(lang, ephemeris.to)) : c.sky.none}</Note>;
+}
+
+/** Day or night, the hour, and the Earth in the sky of a place. */
+export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
+  const c = useWords();
+  const lang = useLang();
+  const place = usePlace();
+  const { radius } = useBody();
+  const { at: moment, sun, earth } = useSky();
+  const deg = (v: number) => `${num(lang, v, 1).replace('-', '\u2212')}°`;
+  const s = sun && skyAt(at, sun);
+  const e = earth && skyAt(at, earth.position, earth.km ? (earth.km * 1000) / radius : Infinity);
+  const phase = sun && earth && phaseOf(sun, earth.position);
+  return (
+    <div className="section">
+      <h3>{c.sky.title}</h3>
+      {!sun && !earth ? (
+        <NoSky />
+      ) : (
+        <dl className="facts facts--flush">
+          <div className="fact">
+            <dt>{c.sky.moment}</dt>
+            <dd className="jm-num">{date(lang, moment, true)}</dd>
+          </div>
+          {s && sun && (
+            <>
+              <div className="fact">
+                <dt>{c.sky.sun}</dt>
+                <dd>
+                  {s.elevation > EDGE ? c.sky.day : c.sky.night}
+                  <span className="cap muted small jm-num">{s.elevation > 0 ? c.sky.above(deg(s.elevation), deg(s.azimuth)) : c.sky.below(deg(-s.elevation))}</span>
+                </dd>
+              </div>
+              <div className="fact">
+                <dt>{c.sky.solarTime}</dt>
+                <dd>
+                  <span className="jm-num">{clock(solarTime(at[0], sun))}</span>
+                  <span className="cap muted small">{c.sky.solarTimeHint}</span>
+                </dd>
+              </div>
+            </>
+          )}
+          {e && earth && (
+            <div className="fact">
+              <dt>{c.sky.earth}</dt>
+              <dd>
+                {e.elevation > 0 ? c.sky.above(deg(e.elevation), deg(e.azimuth)) : c.sky.hidden}
+                {phase && e.elevation > 0 && <span className="cap muted small jm-num">{c.sky.earthLit(num(lang, (1 - phase.lit) * 100))}</span>}
+              </dd>
+            </div>
+          )}
+          {phase && (
+            <div className="fact">
+              <dt>{c.sky.phase}</dt>
+              <dd>
+                {c.sky.phases[phaseName(phase)]}
+                <span className="cap muted small jm-num">{c.sky.lit(num(lang, phase.lit * 100))}</span>
+              </dd>
+            </div>
+          )}
+          {!bare && sun && (
+            <div className="fact">
+              <dt>{c.sky.overhead}</dt>
+              <dd className="jm-num">{place(sun, 1)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {!bare && (
+        <Button icon={SunMoon} onClick={() => go({ panel: 'time' })}>
+          {c.sky.change}
+        </Button>
+      )}
+    </div>
+  );
+}

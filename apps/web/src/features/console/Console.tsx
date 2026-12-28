@@ -20,6 +20,7 @@ import { useStore } from '../../lib/store';
 import { cameraStore, fly, useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
 import { holdCamera } from '../route/follow';
+import { BodySwitch } from './BodySwitch';
 import { Quick } from './Quick';
 import { useStyleFlyout } from '../view/StyleFlyout';
 import { SearchField } from '../search/SearchField';
@@ -46,6 +47,7 @@ export function Console() {
           <span className="jm-sr">{t.app.name}</span>
         </span>
         <nav className="modes" aria-label={t.modes.label}>
+        {!phone && <BodySwitch tool />}
         {!phone && <NanoButton tool />}
         {MODES.map(({ id, icon: Icon }) => (
           <button
@@ -95,6 +97,7 @@ export function MapControls() {
         <WeatherButton />
         <AnalyticsButton />
         <CentreButton />
+        {phone && <BodySwitch />}
       </div>
       {styles.column}
     </div>

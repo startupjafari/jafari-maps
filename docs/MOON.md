@@ -132,6 +132,6 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
 - `objects/{id}`: `{id, class, names, position, facts:{<имя>:{value, unit, source, confidence}}, photos, missions:[{id, names}]}`. Имена фактов: `diameter_m, area_m2, height_m, depth_m, rim_m, floor_m, age, geology, composition,
   iau_type, iau_id, origin, approved, quad`. `value` — число, строка или `{kk,ru,en}`; `source` — как в `layers.json`. `id` — тот же, что у поиска и тайлов.
 - `missions`: `{landings:[{id, names, position, date, operator:{kk,ru,en}, kind:"soft|crash|impact|sample", description, accuracy_m, source}], tracks:[{id, names, line:[[lon,lat]…], length_m, from, to, landing, source}]}`.
-- `ephemeris`: `{from, to, step_s, sun:[[lon,lat]…], earth:[[lon,lat,км]…], source, spacecraft:[{id, names, from, to, step_s, points:[[lon,lat,высота км]…], source}]}`; `sun` и `earth` — подсолнечная и подземная точки в
-  Mean Earth/polar axis, ряды с ровным шагом от `from`. Для ровной дуги аппарату нужен шаг не больше 120 с.
+- `ephemeris`: форма ветки `moon/science` (`crates/planet/src/ephemeris.rs`) — `{from, to, start, step_s, count, columns:{sun_lon, sun_lat, sun_km, earth_lon, earth_lat, earth_km}, source, orbits:[…]}`, между строками — кубический многочлен
+  Лагранжа, крайние строки только для него. Аппарат в `orbits` — `{id, names, start, step_s, columns:{lon, lat, km}, source}`, `km` — высота над сферой.
 - `setSunVector(null)` и `setBodyInSky(null)` убирают Солнце и Землю; масштаб `camera().zoom` — масштаб рамки, в которой сейчас карта.

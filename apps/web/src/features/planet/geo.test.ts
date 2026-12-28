@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { between, circle, distance, parsePlace, phaseName, phaseOf, skyAt, solarTime, towards, zoomFor, metresPerPixel } from './geo';
-import { placeAt, until } from './ephemeris';
+import { placeAt, since, until } from './ephemeris';
 
 const R = 1_737_400;
 const near = (p: readonly number[] | null, q: readonly number[], d = 4) => {
@@ -72,12 +72,13 @@ describe('the sky', () => {
     expect(phaseName(phaseOf([-40, 0], [0, 0]))).toBe('waningGibbous');
   });
   it('reads a table between its rows and never beyond them', () => {
-    const t = { from: 1000, step: 100, points: [[179, 0], [-179, 0], [-177, 2]] as [number, number][], far: [10, 20, 40] };
-    near(placeAt(t, 1050)!.position.map(Math.abs), [180, 0]);
-    expect(placeAt(t, 1150)!.far).toBe(30);
-    near(placeAt(t, until(t))!.position, [-177, 2]);
-    expect(placeAt(t, 999)).toBeNull();
-    expect(placeAt(t, 1201)).toBeNull();
-    expect(placeAt({ ...t, points: [] }, 1000)).toBeNull();
+    const t = { start: 1000, step: 100, lon: [177, 179, -179, -177, -175], lat: [0, 1, 4, 9, 16], km: [10, 20, 30, 40, 50] };
+    near(placeAt(t, 1150)!.position.map(Math.abs), [180, 2.25]);
+    expect(placeAt(t, 1250)!.km).toBeCloseTo(35);
+    near(placeAt(t, until(t))!.position, [-177, 9]);
+    near(placeAt(t, since(t))!.position, [179, 1]);
+    expect(placeAt(t, 1099)).toBeNull();
+    expect(placeAt(t, 1301)).toBeNull();
+    expect(placeAt({ ...t, lon: [], lat: [] }, 1100)).toBeNull();
   });
 });

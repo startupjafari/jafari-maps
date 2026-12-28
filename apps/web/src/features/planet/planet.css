@@ -1,0 +1,97 @@
+/* Maps of other bodies: only what the sheets and the islands of the Earth do not have. */
+.body-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--jf-bg-subtle);
+  color: var(--jf-text-secondary);
+}
+.install {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding-left: 20px;
+  list-style: decimal;
+}
+/* One or two buttons: as wide as their words. */
+.actions--few {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.actions--few:empty {
+  display: none;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.when {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 8px;
+}
+.when__steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.when__steps > .jm-btn {
+  flex: 1;
+}
+/* From one number to another without steps */
+.ramp {
+  display: grid;
+  gap: 4px;
+}
+.ramp > i {
+  height: 12px;
+  border: 1px solid var(--jf-control-border);
+  border-radius: 3px;
+}
+.ramp > span {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+}
+.ramp b {
+  font-weight: 400;
+}
+/* The chart brings the padding of a section; here it already is in one. */
+.body-profile > .section {
+  padding: 0;
+}
+.strip {
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-bg-subtle);
+  cursor: grab;
+  touch-action: pan-y;
+}
+.strip:active {
+  cursor: grabbing;
+}
+.strip > canvas {
+  display: block;
+  width: 100%;
+}
+.sources .fact {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sources .fact dt {
+  padding-bottom: 0;
+}
+.entry__mark {
+  transition: rotate var(--jf-duration-fast);
+}
+[aria-expanded='true'] > .entry__mark {
+  rotate: 180deg;
+}

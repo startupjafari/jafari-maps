@@ -202,22 +202,26 @@ export interface Ephemeris {
   orbits: Orbit[];
   source: Source | null;
 }
-/** Rows of `[lon, lat]` or `[lon, lat, km]` at even steps. */
-function track(rows: unknown, from: unknown, step: unknown): Track | null {
-  const [start, seconds] = [when(from), num(step)];
-  const points = list(rows).filter(isLngLat) as number[][];
-  // One bad row would move all that follow it in time.
-  if (start === null || !seconds || seconds <= 0 || points.length < 2 || points.length !== list(rows).length) return null;
-  const far = points.every((p) => num(p[2]) !== null) ? points.map((p) => p[2]! * 1000) : null;
-  return { from: start, step: seconds * 1000, points: points.map((p) => [p[0]!, p[1]!]), far };
+/** Columns of numbers at even steps from `start`, Unix seconds. One bad number would move all that follow it in time: then there is no table. */
+function track(start: unknown, step: unknown, lon: unknown, lat: unknown, km: unknown): Track | null {
+  const columns = [lon, lat].map(list);
+  const good = (c: unknown[]): c is number[] => c.every((v) => num(v) !== null);
+  if (num(start) === null || !num(step) || num(step)! <= 0 || columns[0]!.length < 4 || columns[0]!.length !== columns[1]!.length || !columns.every(good)) return null;
+  const far = list(km);
+  return { start: num(start)! * 1000, step: num(step)! * 1000, lon: columns[0] as number[], lat: columns[1] as number[], km: far.length === columns[0]!.length && good(far) ? far : null };
 }
 export const getEphemeris = (body: string, signal?: AbortSignal): Promise<Ephemeris> =>
-  api<Record<string, unknown>>(`${path(body)}/ephemeris`, { signal }).then((r) => ({
-    sun: track(r.sun, r.from, r.step_s),
-    earth: track(r.earth, r.from, r.step_s),
-    source: source(r.source),
-    orbits: list(r.spacecraft ?? r.orbits).flatMap((o) => {
-      const t = isObject(o) ? track(o.points, o.from ?? r.from, o.step_s ?? r.step_s) : null;
-      return isObject(o) && str(o.id) && t ? [{ id: str(o.id)!, names: words(o.names ?? o.name), track: t, source: source(o.source) }] : [];
-    }),
-  }));
+  api<Record<string, unknown>>(`${path(body)}/ephemeris`, { signal }).then((r) => {
+    const c = isObject(r.columns) ? r.columns : {};
+    return {
+      sun: track(r.start, r.step_s, c.sun_lon, c.sun_lat, c.sun_km),
+      earth: track(r.start, r.step_s, c.earth_lon, c.earth_lat, c.earth_km),
+      source: source(r.source),
+      orbits: list(r.orbits).flatMap((o) => {
+        if (!isObject(o) || !str(o.id)) return [];
+        const k = isObject(o.columns) ? o.columns : o;
+        const t = track(o.start, o.step_s, k.lon, k.lat, k.km ?? k.alt_km);
+        return t ? [{ id: str(o.id)!, names: words(o.names ?? o.name), track: t, source: source(o.source) }] : [];
+      }),
+    };
+  });

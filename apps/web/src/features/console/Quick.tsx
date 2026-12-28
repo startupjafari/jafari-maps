@@ -7,7 +7,7 @@ import { KeyRound, LogIn, LogOut, ShieldCheck, Siren, Smartphone, UserRound } fr
 import { lazy, Suspense, useRef, useState } from 'react';
 import { LANGUAGE_NAMES, t as dict, useLang, useT } from '../../i18n';
 import { explain } from '../../lib/errors';
-import { go, openCentre } from '../../lib/nav';
+import { go, openCentre, useNav } from '../../lib/nav';
 import { isAdmin, type User, signOut, useSession } from '../../lib/session';
 import { LANGUAGES, settings } from '../../lib/settings';
 import { PasswordDialog } from '../auth/PasswordDialog';
@@ -47,6 +47,7 @@ const WIDTH = 264;
 
 function Account({ user }: { user: User }) {
   const t = useT();
+  const elsewhere = useNav((n) => n.body !== null);
   const organization = useSession((s) => s.organization);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -82,9 +83,12 @@ function Account({ user }: { user: User }) {
             {t.auth.roles[user.role]}, {organization}
           </span>
         </p>
-        <Button icon={Siren} block onClick={() => (close(), openCentre())}>
-          {t.menu.command}
-        </Button>
+        {/* The centre works over the map of the Earth. */}
+        {!elsewhere && (
+          <Button icon={Siren} block onClick={() => (close(), openCentre())}>
+            {t.menu.command}
+          </Button>
+        )}
         {isAdmin(user) && (
           <Button icon={ShieldCheck} block onClick={() => (close(), go({ admin: 'updates' }))}>
             {t.menu.admin}

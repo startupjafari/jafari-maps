@@ -187,6 +187,9 @@ export const framing = (p: number) => ({
 /** The middle of what the sheet leaves free, from the middle of the map, px. */
 const shift = () => [(covered.left - covered.right) / 2, (covered.top - covered.bottom) / 2] as const;
 
+/** The same for a body whose maps are not all Mercator, features/planet. */
+export const covering = shift;
+
 /** Flies so that the point stands in the middle of the free part. */
 export function fly(p: LngLat, zoom: number) {
   const { map } = mapState.get();
