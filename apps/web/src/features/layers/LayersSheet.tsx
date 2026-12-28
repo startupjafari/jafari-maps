@@ -153,7 +153,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
   const id = useId();
   const Icon = layerIcon(l.icon);
   const name = nameOf(l.names, lang, l.id);
-  const far = useStore(cameraStore, (x) => x.zoom < l.minZoom);
+  const far = useStore(cameraStore, (x) => Math.max(0, x.zoom) < l.minZoom);
   const bad = l.status === 'stale' || l.status === 'unavailable' || l.status === 'empty';
   // A source nobody has connected yet: the settings say why.
   const nothing = !on && l.origin === 'source' && l.status === 'empty';

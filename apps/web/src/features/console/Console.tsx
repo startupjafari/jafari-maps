@@ -174,7 +174,7 @@ function Zoom() {
   return (
     <span className="zoom jm-num" data-tip={t.map.zoom}>
       <span className="jm-sr">{t.map.zoom} </span>
-      {num(lang, Number(zoom), 1, 1)}
+      {num(lang, Number(zoom) || 0, 1, 1).replace('-', '\u2212')}
     </span>
   );
 }

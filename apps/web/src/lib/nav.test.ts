@@ -96,6 +96,8 @@ describe('links', () => {
     expect(['route', null]).toContain(n.panel);
   });
   it('clamp what the engine cannot take', () => {
+    expect(parse('#at=90,0,-3.5').camera).toMatchObject({ zoom: -3.5 });
+    expect(parse('#body=moon&at=90,0,-3.5').camera).toMatchObject({ zoom: 0 });
     expect(parse('#at=43,76,99,-90,200').camera).toEqual({ center: [76, 43], zoom: 22, bearing: 270, pitch: 70 });
     expect(parse(`#via=${Array(100).fill('43,76').join(';')}`).via).toHaveLength(25);
   });

@@ -39,7 +39,7 @@ export function windowOf(map: JafariMap): View | null {
   if (pts.length < 3) return null;
   const [w, s, e, n] = seen(pts, map.camera().center);
   const bbox: View['bbox'] = [w, Math.max(-85, s), e, Math.min(85, n)];
-  return bbox[2] > bbox[0] && bbox[3] > bbox[1] ? { bbox, zoom: Math.floor(map.camera().zoom) } : null;
+  return bbox[2] > bbox[0] && bbox[3] > bbox[1] ? { bbox, zoom: Math.max(0, Math.floor(map.camera().zoom)) } : null;
 }
 
 const cache = new MarkCache();
