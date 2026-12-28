@@ -11,12 +11,13 @@ import { type FlatMoment, checkMoment, pushMoment } from './moments.js';
 import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
+import { type FlatLayer, checkLayer, frameQuery, pushBody, pushHeights, radiusOf, sameFiles } from './planet.js';
 import { type PlayOptions, Player, checkShots } from './play.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
   AircraftFix, Atmosphere, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, Theme, WindField,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, Theme, WindField,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -49,6 +50,8 @@ interface Look {
   flyers: FlatFlyers;
   classes: Map<string, number>;
   pictures: Map<string, FlatPicture>;
+  /** Of another body. */
+  layers: Map<string, FlatLayer>;
   quality: Quality;
   spin: number;
   /** Where the divider stands. */
@@ -166,6 +169,7 @@ class WebMap implements JafariMap {
       flyers: { satellites: null, aircraft: null, ships: null, chosen: null },
       classes: new Map(),
       pictures: new Map(),
+      layers: new Map(),
       quality: 'auto',
       spin: 0,
       compare: null,
@@ -205,7 +209,7 @@ class WebMap implements JafariMap {
     this.measure();
     // They load while the engine does.
     const deepest = this.o.dataset.terrain?.max_zoom ?? 0;
-    this.pool = new WorkerPool(deepest);
+    this.pool = new WorkerPool(deepest, radiusOf(this.o.dataset));
     let failure: unknown;
     for (const backend of await choose(this.o.backend)) {
       try {
@@ -232,10 +236,11 @@ class WebMap implements JafariMap {
     this.loader = new TileLoader(
       (zoom, x, y) => {
         const z = zoom & 31;
-        if (zoom < 32) return `${api}/tiles/${data}/${z}/${x}/${y}`;
+        const frame = frameQuery(zoom);
+        if (!((zoom >> 5) & 3)) return `${api}/tiles/${data}/${z}/${x}/${y}${frame}`;
         // Contour lines are made from the terrain tile that contains them; the second request is for the HTTP cache.
         const up = Math.max(z - deepest, 0);
-        return `${api}/terrain/${data}/${z - up}/${x >> up}/${y >> up}`;
+        return `${api}/terrain/${data}/${z - up}/${x >> up}/${y >> up}${frame}`;
       },
       apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
       this.pool,
@@ -291,6 +296,7 @@ class WebMap implements JafariMap {
     const engine = await createEngine(backend, canvas, this.size, this.o.dataset, (message) => {
       if (canvas === this.canvas) this.lost(message);
     }, this.sharpness.samples);
+    pushBody(engine, this.o.dataset);
     engine.set_budget(this.sharpness.budget);
     const l = this.look;
     engine.set_reduced_motion(this.reduced);
@@ -306,6 +312,7 @@ class WebMap implements JafariMap {
     const t = this.o.dataset.terrain;
     if (t) {
       engine.set_terrain(Float64Array.from(t.bbox), t.max_zoom);
+      pushHeights(engine, this.o.dataset);
       this.pushRelief(engine);
     }
     engine.set_padding(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
@@ -319,6 +326,7 @@ class WebMap implements JafariMap {
     for (const [id, o] of l.overlays) this.pushOverlay(engine, id, o);
     for (const [name, v] of l.classes) engine.set_class_opacity([name], v);
     for (const [id, p] of l.pictures) this.pushPicture(engine, id, p, true);
+    for (const [id, p] of l.layers) this.pushLayer(engine, id, p, true);
     engine.set_profile(LEVEL[l.quality]);
     for (const [id, o] of l.thematic) this.pushThematic(engine, id, o);
     if (l.wind) pushWind(engine, l.wind, 0);
@@ -893,7 +901,7 @@ class WebMap implements JafariMap {
     const known = overlays.delete(id) || thematic.delete(id);
     if (!(fresh && !('kind' in fresh) && fresh.type === 'events')) this.look.moments.delete(id);
     if (!fresh) {
-      if (known && !this.look.pictures.has(id)) this.look.overlayOpacity.delete(id);
+      if (known && !this.pictured(id)) this.look.overlayOpacity.delete(id);
       return;
     }
     if ('kind' in fresh) overlays.set(id, fresh);
@@ -923,36 +931,66 @@ class WebMap implements JafariMap {
 
   private pushOpacity(e: Engine, id: string, v: number): void {
     if (this.look.thematic.has(id)) e.set_thematic_opacity(id, v);
-    if (this.look.overlays.has(id) || this.look.pictures.has(id)) e.set_overlay_opacity(id, v);
+    if (this.look.overlays.has(id) || this.pictured(id)) e.set_overlay_opacity(id, v);
   }
 
   private pushOverlay(e: Engine, id: string, o: FlatOverlay): void {
     e.set_overlay(id, o.kind, o.coords, o.parts, o.polygons, o.color, o.width, o.outlineColor, o.outline, o.order);
     const s = o.style;
     if (s) e.style_overlay(id, s.counts, s.colors, s.widths, s.icons, s.names, s.ink, s.inks);
+    if (o.labels) e.name_overlay(id, o.labels.names, o.labels.ink);
     if (o.cluster) e.cluster_overlay(id, o.cluster.radius, o.cluster.maxZoom, o.cluster.minPoints, o.cluster.textColor);
     const r = o.rings;
     if (r) e.ring_overlay(id, r.ends, r.partColors, r.partCounts, r.colors, r.background, r.track);
   }
 
   setImageOverlay(id: string, o: ImageOverlay | null): void {
-    const old = this.look.pictures.get(id);
     const next = o && checkPicture(o, this.o.baseUrl);
-    if (this.dead || (!old && !next)) return;
+    if (this.dead) return;
+    if (this.look.layers.has(id)) this.dropPicture(id);
+    const old = this.look.pictures.get(id);
+    if (!old && !next) return;
     if (next && old && sameTiles(old, next)) {
       this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order, night: next.night, poles: next.poles, side: next.side, fade: next.fade });
       return this.set((e) => this.pushPicture(e, id, next, false));
     }
+    if (!next) return this.dropPicture(id);
+    this.look.pictures.set(id, next);
+    this.load(id, next, !!old);
+    this.set((e) => this.pushPicture(e, id, next, true));
+  }
+
+  setPlanetLayer(id: string, layer: PlanetLayer | null): void {
+    if (!radiusOf(this.o.dataset)) throw new TypeError('The dataset is of the Earth: use setImageOverlay');
+    const next = layer && checkLayer(layer, this.o.baseUrl);
+    if (this.dead) return;
+    if (this.look.pictures.has(id)) this.dropPicture(id);
+    const old = this.look.layers.get(id);
+    if (!next) return void (old && this.dropPicture(id));
+    this.look.layers.set(id, next);
+    const known = !!old && sameFiles(old, next);
+    if (!known) this.load(id, next, !!old);
+    this.set((e) => this.pushLayer(e, id, next, !known));
+  }
+
+  private pictured(id: string): boolean {
+    return this.look.pictures.has(id) || this.look.layers.has(id);
+  }
+
+  private dropPicture(id: string): void {
     this.pictures.get(id)?.close();
     this.pictures.delete(id);
-    if (!next) {
-      this.look.pictures.delete(id);
-      if (!this.look.overlays.has(id) && !this.look.thematic.has(id)) this.look.overlayOpacity.delete(id);
-      return this.set((e) => e.remove_picture(id));
-    }
-    this.look.pictures.set(id, next);
+    this.look.pictures.delete(id);
+    this.look.layers.delete(id);
+    if (!this.look.overlays.has(id) && !this.look.thematic.has(id)) this.look.overlayOpacity.delete(id);
+    this.set((e) => e.remove_picture(id));
+  }
+
+  /** Starts to load the tiles of a picture; `again`: those of its last version are on the map. */
+  private load(id: string, from: Pick<FlatPicture, 'url'>, again: boolean): void {
+    this.pictures.get(id)?.close();
     const { apiKey } = this.o;
-    const loader = new PictureLoader(next, apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, this.pool, {
+    const loader = new PictureLoader(from, apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, this.pool, {
       tile: (z, x, y, rgba) => {
         try {
           this.engine.picture_ready(id, z, x, y, rgba);
@@ -962,10 +1000,15 @@ class WebMap implements JafariMap {
         this.wake();
       },
       error: (e) => this.emit('error', e),
-      late: old ? () => this.set((e) => e.expire_picture(id)) : null,
+      late: again ? () => this.set((e) => e.expire_picture(id)) : null,
     });
     this.pictures.set(id, loader);
-    this.set((e) => this.pushPicture(e, id, next, true));
+  }
+
+  private pushLayer(e: Engine, id: string, l: FlatLayer, fresh: boolean): void {
+    e.set_planet_layer(id, l.zooms, l.opacity, l.order, fresh);
+    const v = this.look.overlayOpacity.get(id);
+    if (v !== undefined) e.set_overlay_opacity(id, v);
   }
 
   private pushPicture(e: Engine, id: string, p: FlatPicture, fresh: boolean): void {
@@ -976,7 +1019,7 @@ class WebMap implements JafariMap {
 
   setOverlayOpacity(id: string, opacity: number): void {
     const v = share(opacity);
-    if (!this.look.overlays.has(id) && !this.look.pictures.has(id) && !this.look.thematic.has(id)) return;
+    if (!this.look.overlays.has(id) && !this.pictured(id) && !this.look.thematic.has(id)) return;
     this.look.overlayOpacity.set(id, v);
     this.set((e) => this.pushOpacity(e, id, v));
   }

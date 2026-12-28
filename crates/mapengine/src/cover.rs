@@ -69,6 +69,19 @@ pub fn base(data: &Coverage, last: u8) -> impl Iterator<Item = TileId> + '_ {
 /// tiles exist only inside their own bounds.
 pub const WORLD_ZOOM: u8 = 5;
 
+/// Whether a tile reaches into the circles that the tiles of the other frame
+/// leave out: around 0, 0 and around 180, 0.
+pub(crate) fn near_axis(id: TileId) -> bool {
+    // More than the 4.95 degrees from the end of the tiles to a pole: a pixel of
+    // a small globe is much.
+    const REACH: f64 = 6.0 / 360.0;
+    let n = f64::from(1u32 << id.z);
+    let (x, y) = (f64::from(id.x) / n, f64::from(id.y) / n);
+    let far = |a: f64, at: f64| (at - (at.clamp(a, a + 1.0 / n))).abs();
+    let dx = [0.0, 0.5, 1.0].map(|at| far(x, at));
+    dx.into_iter().fold(1.0, f64::min).hypot(far(y, 0.5)) < REACH
+}
+
 /// Corner and side of a tile in local pixels of the view.
 pub fn local_rect(view: &View, p: Placement) -> ([f64; 2], f64) {
     let n = f64::from(1u32 << p.id.z);
@@ -81,7 +94,8 @@ pub fn local_rect(view: &View, p: Placement) -> ([f64; 2], f64) {
 }
 
 /// Part of a raised surface that can be on the screen: distances ahead of the
-/// centre, and the left and right limits per pixel of view depth.
+/// centre, and the left and right limits per pixel of view depth. On a globe
+/// they are measured on the plane that touches it in the centre.
 #[derive(Clone, Copy, Debug)]
 pub struct Reach {
     pub ahead: [f64; 2],
@@ -91,10 +105,53 @@ pub struct Reach {
     distance: f64,
     sin: f64,
     cos: f64,
+    /// Of the globe down to the lowest ground.
+    radius: Option<f64>,
 }
 
 impl Reach {
+    /// What the rays through a net over the screen find.
+    fn round(view: &View) -> Self {
+        let (sin, cos) = view.camera.pitch.to_radians().sin_cos();
+        let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
+        let (w, h) = (view.viewport.width, view.viewport.height);
+        let [lo, hi] = view.relief();
+        let mut out = Self {
+            ahead: [f64::MAX, f64::MIN],
+            sides: [0.0; 2],
+            lowest: lo,
+            distance: view.distance,
+            sin,
+            cos,
+            radius: Some(view.radius + lo),
+        };
+        let mut seen = Vec::with_capacity(2 * 9 * 9);
+        for z in [lo, hi] {
+            for j in 0..=8 {
+                for i in 0..=8 {
+                    let s = [f64::from(i) / 8.0 * w, f64::from(j) / 8.0 * (h + 120.0)];
+                    let q = view.above(s, z);
+                    let p = [q[0] * cb + q[1] * sb, q[0] * sb - q[1] * cb];
+                    out.ahead = [out.ahead[0].min(p[1]), out.ahead[1].max(p[1])];
+                    seen.push(p);
+                }
+            }
+        }
+        // Between the rays the horizon goes a little farther.
+        let room = (out.ahead[1] - out.ahead[0]) * 0.02;
+        out.ahead[1] = (out.ahead[1] + room).min(view.radius * 0.999);
+        for [x, f] in seen {
+            let k = x / out.depth(f);
+            out.sides = [out.sides[0].min(k), out.sides[1].max(k)];
+        }
+        out.sides = out.sides.map(|k| k * 1.05);
+        out
+    }
+
     pub fn new(view: &View) -> Self {
+        if view.globe > 0.0 {
+            return Self::round(view);
+        }
         let (sin, cos) = view.camera.pitch.to_radians().sin_cos();
         let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
         let (w, h, d) = (view.viewport.width, view.viewport.height, view.distance);
@@ -118,15 +175,30 @@ impl Reach {
             distance: d,
             sin,
             cos,
+            radius: None,
         }
     }
 
     /// View depth of the lowest ground at a distance ahead, and back.
     pub fn depth(&self, ahead: f64) -> f64 {
+        if let Some(r) = self.radius {
+            // The globe falls away from its plane.
+            let drop = r - (r * r - ahead * ahead).max(0.0).sqrt();
+            let z = self.lowest - drop;
+            return (self.distance + ahead * self.sin - z * self.cos).max(self.distance * 0.1);
+        }
         (self.distance + ahead * self.sin - self.lowest * self.cos).max(self.distance * 0.1)
     }
 
     pub fn at_depth(&self, depth: f64) -> f64 {
+        if self.radius.is_some() {
+            let [mut a, mut b] = self.ahead;
+            for _ in 0..40 {
+                let m = (a + b) / 2.0;
+                if self.depth(m) < depth { a = m } else { b = m }
+            }
+            return b;
+        }
         (depth - self.distance + self.lowest * self.cos) / self.sin.max(1e-6)
     }
 
@@ -159,6 +231,42 @@ pub fn ground(view: &View) -> [[f64; 2]; 4] {
         .map(|s| view.unproject_plane(s, 0.0).unwrap_or([0.0, 0.0]))
 }
 
+/// Bounds of a tile of a globe on the plane that touches it in the centre, in
+/// axes turned with the view: to the right, ahead. `None`: on the far side.
+pub(crate) fn from_above(view: &View, p: Placement) -> Option<[[f64; 2]; 2]> {
+    if p.id.z < 3 {
+        return Some([[f64::MIN / 4.0; 2], [f64::MAX / 4.0; 2]]);
+    }
+    let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
+    let (o, side) = local_rect(view, p);
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for j in 0..=4 {
+        for i in 0..=4 {
+            let at = [
+                o[0] + side * f64::from(i) / 4.0,
+                o[1] + side * f64::from(j) / 4.0,
+            ];
+            let q = view.bend(at, 0.0).0;
+            if q[2] < -view.radius {
+                continue;
+            }
+            let q = [q[0] * cb + q[1] * sb, q[0] * sb - q[1] * cb];
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+    }
+    // Between the points of the net the sides bend out a little.
+    let room = [0, 1].map(|k| (hi[k] - lo[k]) * 0.1);
+    (lo[0] <= hi[0]).then(|| {
+        [
+            [lo[0] - room[0], lo[1] - room[1]],
+            [hi[0] + room[0], hi[1] + room[1]],
+        ]
+    })
+}
+
 pub(crate) fn overlaps(quad: &[[f64; 2]; 4], o: [f64; 2], side: f64) -> bool {
     let rect = [
         [o[0], o[1]],
@@ -181,6 +289,52 @@ pub(crate) fn overlaps(quad: &[[f64; 2]; 4], o: [f64; 2], side: f64) -> bool {
             let (a, b) = (quad[i], quad[(i + 1) % 4]);
             axis([b[1] - a[1], a[0] - b[0]])
         })
+}
+
+/// Whether a tile of an exact sphere can be on the screen. Never false for one
+/// that is: at any zoom the map may lie inside of the largest tiles, where no
+/// net of points would find it.
+fn on_sphere(view: &View, o: [f64; 2], side: f64) -> bool {
+    let at = |i: i32, j: i32| {
+        let p = [
+            o[0] + side * f64::from(i) / 4.0,
+            o[1] + side * f64::from(j) / 4.0,
+        ];
+        view.bend(p, 0.0).0
+    };
+    let far = |a: [f64; 3], b: [f64; 3]| {
+        let d = [0, 1, 2].map(|k| a[k] - b[k]);
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    };
+    let mid = at(2, 2);
+    let rim = (0..=4).flat_map(|i| [(i, 0), (i, 4), (0, i), (4, i)]);
+    let wide = rim.map(|(i, j)| far(at(i, j), mid)).fold(0.0, f64::max) * 1.05;
+    let [low, high] = view.relief();
+    let room = wide + low.abs().max(high.abs()) + 8.0;
+    if view.globe >= 1.0 {
+        // Beyond the horizon: farther from the eye than the ray that touches
+        // the sphere is long.
+        let r = view.radius;
+        let e = view.eye();
+        let up = far(e, [0.0, 0.0, -r]);
+        let touch = (up * up - r * r).max(0.0).sqrt() + (2.0 * r * high.max(0.0)).sqrt();
+        if far(e, mid) - room > touch {
+            return false;
+        }
+    }
+    let [x, y, w] = view.turned(mid);
+    let d = view.distance;
+    let [ox, oy] = view.origin;
+    let sides = [
+        (x, ox),
+        (-x, view.viewport.width - ox),
+        (-y, oy),
+        (y, view.viewport.height - oy),
+    ];
+    w > -room
+        && sides
+            .into_iter()
+            .all(|(v, edge)| (v * d + edge * w) / d.hypot(edge) > -room)
 }
 
 fn on_globe(view: &View, o: [f64; 2], side: f64) -> bool {
@@ -207,6 +361,29 @@ fn on_globe(view: &View, o: [f64; 2], side: f64) -> bool {
     })
 }
 
+/// How many zooms finer than at the centre a tile of a sphere is needed. Towards
+/// the poles of the frame its tiles are ever smaller, and far away they look
+/// smaller still.
+fn detail(view: &View, o: [f64; 2], side: f64) -> f64 {
+    // The centre itself is the best place there is.
+    if (0..2).all(|k| o[k] <= 0.0 && o[k] + side >= 0.0) {
+        return 0.0;
+    }
+    let finer = |p: [f64; 2]| {
+        let depth = view.to_screen(view.bend(p, 0.0).0)[2] / view.distance;
+        let y = view.camera.center.y + p[1] / view.world_size;
+        let cos = 1.0 / (std::f64::consts::PI * (1.0 - 2.0 * y)).cosh();
+        (cos / view.cos_lat).log2() - depth.max(1.0).log2() * 1.15
+    };
+    let part = |k: i32| f64::from(k % 3) / 2.0;
+    (0..9)
+        .map(|k| [o[0] + side * part(k), o[1] + side * part(k / 3)])
+        // The place nearest to the centre of the map.
+        .chain([o.map(|v| 0f64.clamp(v, v + side))])
+        .map(finer)
+        .fold(f64::MIN, f64::max)
+}
+
 /// Tiles to draw, nearest to the centre first. Tiles far from the eye come
 /// from lower zooms, so a tilted view needs hardly more tiles than a flat one.
 pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
@@ -231,10 +408,17 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
         })
         .collect();
     while let Some(p) = stack.pop() {
+        if view.caps && !near_axis(p.id) {
+            continue;
+        }
         let (o, side) = local_rect(view, p);
         let curved = view.globe > 0.0;
         if curved {
-            if p.id.z > 1 && !on_globe(view, o, side) {
+            let seen = match view.exact() {
+                true => p.id.z < 3 || on_sphere(view, o, side),
+                false => p.id.z <= 1 || on_globe(view, o, side),
+            };
+            if !seen {
                 continue;
             }
         } else if !overlaps(&quad, o, side) {
@@ -246,7 +430,12 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
             .map(|c| 1.0 + ((o[0] + c[0]) * sb - (o[1] + c[1]) * cb) * pitch / view.distance)
             .fold(f64::MAX, f64::min)
             .max(1.0);
-        let want = (view.camera.zoom - depth.log2() * 1.15 + 1e-9).floor();
+        let finer = if view.exact() && view.globe > 0.0 {
+            detail(view, o, side)
+        } else {
+            -depth.log2() * 1.15
+        };
+        let want = (view.tile_zoom + finer + 1e-9).floor();
         let max = if !data.touches(p.id) {
             data.max_zoom.min(WORLD_ZOOM)
         } else {

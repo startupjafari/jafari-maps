@@ -134,6 +134,15 @@ test('kinds of tiles with the same place are different tiles', async () => {
   s.loader.close();
 });
 
+test('labels of points: one for each, with a colour of their own or without', () => {
+  const base = { type: 'points', coordinates: [[1, 2], [3, 4]], color: '#fff' };
+  assert.equal(flatten(base).labels, null);
+  const plain = flatten({ ...base, labels: ['Луна-9', ''] }).labels;
+  assert.deepEqual([plain.names, plain.ink.length], [['Луна-9', ''], 0]);
+  assert.deepEqual([...flatten({ ...base, labels: ['a', 'b'], labelColor: '#ff0000' }).labels.ink], [1, 0, 0, 1]);
+  assert.throws(() => flatten({ ...base, labels: ['a'] }), TypeError);
+});
+
 test('rings: parts are flattened and checked', () => {
   const rings = { parts: [[{ color: 1, count: 6 }, { color: 0, count: 4 }], [], [{ color: 0, count: 2 }]], colors: ['#fff', '#ff000080'], background: '#0f1622d0', track: '#ffffff40' };
   const base = { type: 'points', coordinates: [[1, 2], [3, 4], [5, 6]], counts: [10, 1, 2], color: '#fff' };
@@ -377,4 +386,30 @@ test('buildings: heights and ids are checked before anything changes', () => {
     assert.throws(() => flattenColors({ steps, unknown: '#808080' }), TypeError);
   assert.deepEqual(checkSelected(['w1', 'o4611686018427387903', 'w1']), ['w1', 'o4611686018427387903']);
   for (const bad of ['w1', [1], ['x1'], ['w'], ['w1 '], ['o4611686018427387904'], Array(1001).fill('w1')]) assert.throws(() => checkSelected(bad), TypeError);
+});
+
+test('another body: frames of tiles and pictures', async () => {
+  const { checkLayer, frameQuery, pushBody, pushHeights, sameFiles } = await import('../dist/planet.js');
+  assert.deepEqual([3, 32 + 3, 128 + 3, 256 + 64 + 3].map(frameQuery), ['', '', '?frame=north', '?frame=south']);
+
+  const calls = [];
+  const engine = new Proxy({}, { get: (_, name) => (...a) => calls.push([name, ...a]) });
+  const moon = { id: 'moon', version: '1', bbox: [-180, -90, 180, 90], min_zoom: 0, max_zoom: 12 };
+  pushBody(engine, moon);
+  assert.deepEqual(calls, [], 'the Earth is told nothing');
+  const body = { ...moon, body: { id: 'moon', radius: 1737400 }, frames: ['main', 'north', 'south'], terrain: { max_zoom: 7, bbox: moon.bbox, frames: ['main', 'south'] } };
+  pushBody(engine, body);
+  pushHeights(engine, body);
+  assert.deepEqual(calls, [['set_body', 1737400], ['add_frame', 1, 12], ['add_frame', 2, 12], ['add_terrain_frame', 2, 7]]);
+  assert.throws(() => pushBody(engine, { ...body, body: { id: 'moon', radius: NaN } }), TypeError);
+
+  const layer = { url: (f, z, x, y) => `/l/${f}/${z}/${x}/${y}`, frames: { main: { min_zoom: 0, max_zoom: 6 }, south: { min_zoom: 1, max_zoom: 5 } } };
+  const base = 'https://maps.example/';
+  const flat = checkLayer(layer, base, base);
+  assert.deepEqual([...flat.zooms], [0, 6, -1, -1, 1, 5]);
+  assert.equal(flat.url(256 + 4, 3, 2), 'https://maps.example/l/south/4/3/2');
+  assert.ok(sameFiles(flat, checkLayer({ ...layer, opacity: 0.5 }, base, base)));
+  assert.ok(!sameFiles(flat, checkLayer({ ...layer, url: (f, z, x, y) => `/m/${f}/${z}/${x}/${y}` }, base, base)));
+  assert.throws(() => checkLayer({ ...layer, frames: {} }, base, base), TypeError);
+  assert.throws(() => checkLayer({ ...layer, url: () => 'https://other.example/x' }, base, base), TypeError);
 });

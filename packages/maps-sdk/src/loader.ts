@@ -19,7 +19,7 @@ export interface Preparer {
 export class BadTile extends Error {}
 
 const PARALLEL = 10;
-/** Added to the zoom of a job of `WorkerPool`: an image file instead of a tile. */
+/** Added to the zoom, and to the frame that it carries, of a job of `WorkerPool`: an image file instead of a tile. */
 export const PICTURE = 96;
 
 interface Attempt {
@@ -161,7 +161,7 @@ export class TileLoader {
 }
 
 function title(z: number, x: number, y: number): string {
-  return `${['', 'terrain ', 'contours '][z >> 5] ?? ''}${z & 31}/${x}/${y}`;
+  return `${['', 'north ', 'south '][z >> 7] ?? ''}${['', 'terrain ', 'contours '][(z >> 5) & 3] ?? ''}${z & 31}/${x}/${y}`;
 }
 
 class HttpError extends Error {
@@ -184,8 +184,8 @@ export class WorkerPool implements Preparer {
   private readonly jobs = new Map<number, { ok(r: { prepared: Uint8Array; blob: ArrayBuffer }): void; fail(e: Error): void }>();
   private next = 0;
 
-  /** `terrainZoom` is the deepest zoom with heights. */
-  constructor(private readonly terrainZoom = 0, count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
+  /** `terrainZoom` is the deepest zoom with heights, `radius` that of another body than the Earth. */
+  constructor(private readonly terrainZoom = 0, private readonly radius = 0, count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
     for (let i = 0; i < count; i++) {
       const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
       const entry = { worker, busy: 0 };
@@ -213,7 +213,7 @@ export class WorkerPool implements Preparer {
     const id = this.next++;
     return new Promise((ok, fail) => {
       this.jobs.set(id, { ok, fail });
-      entry.worker.postMessage({ id, zoom, x, y, source: Math.min(zoom & 31, this.terrainZoom), blob }, [blob]);
+      entry.worker.postMessage({ id, zoom, x, y, source: Math.min(zoom & 31, this.terrainZoom), radius: this.radius, blob }, [blob]);
     });
   }
 

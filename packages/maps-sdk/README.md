@@ -78,6 +78,7 @@ map.setOverlay('banks', {
   counts: marks.map((m) => m.n), // больше 1 — круг с числом
   colors: marks.map((m) => m.color),
   icons: marks.map(() => 'bank'), // OVERLAY_ICONS или имя класса карты; '' — без значка
+  labels: marks.map((m) => m.name), // названия у точек; подписи карты их обходят, '' — без названия
   color: '#1f8296',
   outline: { color: '#ffffff', width: 2 },
 });

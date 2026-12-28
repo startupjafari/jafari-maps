@@ -126,7 +126,11 @@ impl Renderer {
                 1.0 / v.meters_per_pixel(),
                 (v.camera.center.x - 0.5) * std::f64::consts::TAU,
                 if look.theme == Theme::Dark { 1.0 } else { 0.15 },
-                0.0,
+                match (v.exact(), f.caps) {
+                    (false, _) => 0.0,
+                    (true, false) => 1.0,
+                    (true, true) => 2.0,
+                },
             ]),
             cap: {
                 let sea =
@@ -167,7 +171,7 @@ impl Renderer {
             .collect();
         slots.push(f.overlay.map_or(DrawData::zeroed(), |b| DrawData {
             offset: f.view.local(b.anchor).map(|v| v as f32),
-            scale: (f.view.camera.zoom - b.zoom).exp2() as f32,
+            scale: (f.view.tile_zoom - b.zoom).exp2() as f32,
             opacity: 1.0,
             clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
             relief: [0.0; 4],

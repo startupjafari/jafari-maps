@@ -76,6 +76,9 @@ pub mod keys {
     pub const RIGHT: &str = "r";
     /// Size of a landform of another body, metres (Int).
     pub const DIAMETER: &str = "diameter_m";
+    /// A landform that only borrows the name of a larger neighbour, such as the
+    /// satellite crater "Newton G" (Int 1).
+    pub const MINOR: &str = "minor";
     /// On a border: the source calls this stretch disputed or not final (Int 1).
     pub const DISPUTED: &str = "dsp";
 }

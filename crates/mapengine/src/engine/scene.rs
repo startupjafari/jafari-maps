@@ -2,7 +2,7 @@
 //! divider between two pictures of the same ground.
 
 use super::Engine;
-use crate::anim::Animation;
+use crate::anim::{Animation, Voyage};
 use crate::camera::Camera;
 
 /// The host leads the camera, frame by frame and by a clock of its own.
@@ -21,11 +21,15 @@ impl Engine {
     /// movement of the camera ends the show, see [`Engine::guided`].
     pub fn travel(&mut self, from: Camera, to: Camera, k: f64) {
         self.animation = None;
+        self.voyage = None;
         self.inertia = None;
         self.set_spin(0.0);
         self.follow = true;
         let k = if k.is_finite() { k } else { 1.0 };
-        self.set(self.flight(from, to).part(k));
+        match self.voyage(from, to) {
+            Some((a, b)) => self.go(Voyage::fly(a, b, 0.0, self.viewport.width).part(k)),
+            None => self.set(self.flight(from, to).part(k)),
+        }
         self.clear();
         self.guide = Guide::Moving;
         self.dirty = true;
@@ -57,11 +61,14 @@ impl Engine {
 
     /// How long such a flight should take, ms.
     pub fn travel_time(&self, from: Camera, to: Camera) -> f64 {
+        if let Some((a, b)) = self.voyage(from, to) {
+            return Voyage::fly(a, b, 0.0, self.viewport.width).leisure();
+        }
         self.flight(from, to).leisure()
     }
 
     fn flight(&self, from: Camera, to: Camera) -> Animation {
-        let [from, to] = [from, to].map(|c| c.sanitized(&self.viewport, self.projection));
+        let [from, to] = [from, to].map(|c| c.sanitized(&self.viewport, self.space()));
         Animation::fly(from, to, 0.0, self.viewport.width)
     }
 

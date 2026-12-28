@@ -17,12 +17,23 @@ pub fn prepare_tile(zoom: u8, blob: &[u8]) -> Result<Vec<u8>, JsError> {
         .map_err(error)
 }
 
-/// Decodes a terrain blob; the result goes to `Map::tile_ready` as well.
+/// Decodes a terrain blob; the result goes to `Map::tile_ready` as well. The
+/// slopes are those on a sphere of `radius` metres, 0: on the Earth.
 #[cfg(feature = "worker")]
 #[wasm_bindgen]
-pub fn prepare_terrain(z: u8, x: u32, y: u32, blob: &[u8]) -> Result<Vec<u8>, JsError> {
+pub fn prepare_terrain(
+    z: u8,
+    x: u32,
+    y: u32,
+    radius: f64,
+    blob: &[u8],
+) -> Result<Vec<u8>, JsError> {
     let id = geocore::TileId::new(z, x, y).ok_or_else(|| error("no such tile"))?;
-    mapengine::terrain::prepare_terrain(id, blob)
+    let circumference = match radius > 0.0 {
+        true => std::f64::consts::TAU * radius,
+        false => mapengine::camera::EQUATOR,
+    };
+    mapengine::terrain::prepare_terrain_on(circumference, id, blob)
         .map(|t| t.to_bytes())
         .map_err(error)
 }

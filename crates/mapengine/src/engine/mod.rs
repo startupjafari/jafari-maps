@@ -6,6 +6,7 @@ mod buildings;
 mod effects;
 mod flyers;
 mod frame;
+mod planet;
 mod relief;
 mod scene;
 mod shadow;
@@ -14,8 +15,9 @@ mod thematic;
 mod tiles;
 
 pub use buildings::HeightColors;
+pub use planet::{POLAR_OVERVIEW, PlanetLayer};
 
-use crate::anim::{Animation, Inertia};
+use crate::anim::{Animation, Inertia, Voyage};
 use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World};
 use crate::cluster::Clustering;
 use crate::cover::Coverage;
@@ -49,6 +51,9 @@ pub struct Engine {
     reduced_motion: bool,
 
     animation: Option<Animation>,
+    /// Instead of it on other bodies than the Earth.
+    voyage: Option<Voyage>,
+    planet: Option<planet::Planet>,
     inertia: Option<Inertia>,
     guide: scene::Guide,
 
@@ -132,6 +137,8 @@ impl Engine {
             raise: 1.0,
             reduced_motion: false,
             animation: None,
+            voyage: None,
+            planet: None,
             inertia: None,
             guide: scene::Guide::None,
             tiles: HashMap::new(),
@@ -192,9 +199,11 @@ impl Engine {
     }
 
     fn view_of(&self, c: Camera) -> View {
-        let view = View::new(c, self.viewport, self.projection);
+        let view = View::new(c, self.viewport, self.space());
         let lift = self.lift(&c);
-        if lift <= 0.0 || view.globe > 0.0 {
+        // Only an exact sphere is raised as it is: no other globe is near enough.
+        let bent = view.globe > 0.0 && !(view.exact() && view.globe >= 1.0);
+        if lift <= 0.0 || bent {
             return view;
         }
         view.on(Ground {
@@ -209,7 +218,7 @@ impl Engine {
     }
 
     fn set(&mut self, c: Camera) {
-        let c = c.sanitized(&self.viewport, self.projection);
+        let c = c.sanitized(&self.viewport, self.space());
         if c != self.camera {
             self.camera = c;
             self.dirty = true;
@@ -219,6 +228,7 @@ impl Engine {
     /// Stops every motion, for example when a finger touches the map.
     pub fn stop(&mut self) {
         self.animation = None;
+        self.voyage = None;
         self.inertia = None;
         self.leave_guide();
         self.set_spin(0.0);
@@ -227,13 +237,24 @@ impl Engine {
     pub fn jump(&mut self, c: Camera) {
         self.stop();
         self.follow = true;
+        if self.planet.is_some() {
+            return self.go(self.place_of(c));
+        }
         self.set(c);
     }
 
     pub fn ease(&mut self, c: Camera, now: f64, ms: f64) {
         self.stop();
         self.follow = true;
-        let c = c.sanitized(&self.viewport, self.projection);
+        if let Some((from, to)) = self.voyage(self.camera, c) {
+            if self.reduced_motion || ms <= 0.0 {
+                return self.go(to);
+            }
+            self.voyage = Some(Voyage::ease(from, to, now, ms));
+            self.dirty = true;
+            return;
+        }
+        let c = c.sanitized(&self.viewport, self.space());
         if self.reduced_motion || ms <= 0.0 {
             return self.set(c);
         }
@@ -244,7 +265,15 @@ impl Engine {
     pub fn fly(&mut self, c: Camera, now: f64) {
         self.stop();
         self.follow = true;
-        let c = c.sanitized(&self.viewport, self.projection);
+        if let Some((from, to)) = self.voyage(self.camera, c) {
+            if self.reduced_motion {
+                return self.go(to);
+            }
+            self.voyage = Some(Voyage::fly(from, to, now, self.viewport.width));
+            self.dirty = true;
+            return;
+        }
+        let c = c.sanitized(&self.viewport, self.space());
         if self.reduced_motion {
             return self.set(c);
         }
@@ -254,6 +283,9 @@ impl Engine {
 
     /// Where a running animation goes, or the current camera.
     pub fn target(&self) -> Camera {
+        if let Some(v) = self.voyage {
+            return self.camera_at(v.target());
+        }
         self.animation.map_or(self.camera, |a| a.target())
     }
 
@@ -266,7 +298,7 @@ impl Engine {
             return self.hold(&view, from, self.camera, to);
         }
         let anchor = view.unproject_any(from);
-        self.set(view.center_for_anchor(anchor, to, self.projection));
+        self.set(view.center_for_anchor(anchor, to, self.space()));
     }
 
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
@@ -278,13 +310,13 @@ impl Engine {
         c.zoom += zoom;
         c.bearing += bearing;
         c.pitch += pitch;
-        let c = c.sanitized(&self.viewport, self.projection);
+        let c = c.sanitized(&self.viewport, self.space());
         if old.ground().is_some() {
             return self.hold(&old, at, c, at);
         }
         let anchor = old.unproject_any(at);
-        let view = View::new(c, self.viewport, self.projection);
-        self.set(view.center_for_anchor(anchor, at, self.projection));
+        let view = View::new(c, self.viewport, self.space());
+        self.set(view.center_for_anchor(anchor, at, self.space()));
     }
 
     /// Camera `c`, moved so that the ground that `old` shows at `from` comes to
@@ -305,7 +337,7 @@ impl Engine {
                 let dx = anchor.x - at.x;
                 c.center.x += dx - dx.round();
                 c.center.y = (c.center.y + anchor.y - at.y).clamp(0.02, 0.98);
-                c = c.sanitized(&self.viewport, self.projection);
+                c = c.sanitized(&self.viewport, self.space());
             }
         }
         self.set(c);
@@ -440,6 +472,15 @@ impl Engine {
         self.dirty = true;
     }
 
+    /// Names beside the points of an overlay that is already there. The names of
+    /// the map make room for them.
+    pub fn name_overlay(&mut self, id: &str, names: Vec<String>, ink: Option<[f32; 4]>) {
+        self.overlays.name(id, names, ink);
+        self.names_give_way();
+        self.place_again = true;
+        self.dirty = true;
+    }
+
     /// Groups crowded points of an overlay that is already there; comes last.
     pub fn cluster_overlay(&mut self, id: &str, c: Clustering) {
         self.overlays.cluster(id, c);
@@ -457,8 +498,11 @@ impl Engine {
     pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
         self.overlays.set_opacity(id, opacity);
         self.names_give_way();
-        if self.pictures.set_opacity(id, opacity) {
-            self.edition += 1;
+        let frames: Vec<_> = self.frames().collect();
+        for f in frames {
+            if self.within(f, |e| e.pictures.set_opacity(id, opacity)) == Some(true) {
+                self.edition += 1;
+            }
         }
         self.dirty = true;
     }
@@ -508,8 +552,21 @@ impl Engine {
 
     /// Points and groups of overlays near a place on the screen.
     pub fn overlays_at(&self, at: [f64; 2], radius: f64) -> Vec<Touched> {
-        let at = at.map(|v| v as f32);
-        self.overlays.touched(&self.view(), at, radius as f32)
+        let (at, radius) = (at.map(|v| v as f32), radius as f32);
+        let mut out = self.overlays.touched(&self.view(), at, radius);
+        let known = |t: &Touched, id: &str, i| t.overlay == id && t.index == Some(i);
+        let names = self.labels.owners(at, radius);
+        let names: Vec<Touched> = names
+            .filter(|(id, i)| !out.iter().any(|t| known(t, id, *i)))
+            .filter_map(|(id, i)| self.overlays.touched_name(id, i))
+            .collect();
+        // A name is a part of its point: before lines and areas.
+        let low = out
+            .iter()
+            .position(|t| t.kind != crate::overlay::OverlayKind::Points)
+            .unwrap_or(out.len());
+        out.splice(low..low, names);
+        out
     }
 
     // ----------------------------------------------------------- queries --
@@ -528,10 +585,22 @@ impl Engine {
                 world: h.world,
             })
             .collect();
+        out.extend(self.query_ground(&view, at, radius));
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|p| self.look.class_alpha(p.class) > 0.0 && seen.insert((p.id, p.class)));
+        out
+    }
+
+    /// What the tiles have at a point of the screen.
+    fn query_ground(&mut self, view: &View, at: [f64; 2], radius: f64) -> Vec<Picked> {
+        let mut out = Vec::new();
+        if let Some(found) = self.query_caps(view, at, radius) {
+            return found;
+        }
         if let Some(ground) = view.unproject_local(at) {
-            let (_, pieces) = self.pieces(&view);
+            let (_, pieces) = self.pieces(view);
             let found = pieces.into_iter().rev().find(|p| {
-                let (o, side) = crate::cover::local_rect(&view, p.place);
+                let (o, side) = crate::cover::local_rect(view, p.place);
                 let u = [0, 1].map(|i| ((ground[i] - o[i]) / side * 4096.0) as f32);
                 u[0] >= p.clip[0] && u[1] >= p.clip[1] && u[0] < p.clip[2] && u[1] < p.clip[3]
             });
@@ -539,7 +608,7 @@ impl Engine {
                 && let Some(tile) = self.decode(p.place.id)
             {
                 out.extend(pick::pick(
-                    &view,
+                    view,
                     &p,
                     &tile,
                     &self.rows(),
@@ -550,8 +619,6 @@ impl Engine {
                 ));
             }
         }
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|p| self.look.class_alpha(p.class) > 0.0 && seen.insert((p.id, p.class)));
         out
     }
 

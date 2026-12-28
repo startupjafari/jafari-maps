@@ -1,20 +1,20 @@
 //! A camera led by the host, the divider between pictures, mountains made
 //! higher and colours of slopes.
 
-use super::{Map, camera};
+use super::{Map, place};
 use wasm_bindgen::prelude::*;
 
 /// lng, lat, zoom, bearing, pitch.
-fn camera_of(c: &[f64]) -> mapengine::camera::Camera {
+fn place_of(c: &[f64]) -> mapengine::camera::Place {
     let at = |i: usize| c.get(i).copied().unwrap_or(f64::NAN);
-    camera(at(0), at(1), at(2), at(3), at(4))
+    place(at(0), at(1), at(2), at(3), at(4))
 }
 
 #[wasm_bindgen]
 impl Map {
     /// Puts the camera on the flight between two of them, `k` of the time.
     pub fn travel(&mut self, from: &[f64], to: &[f64], k: f64) {
-        self.engine.travel(camera_of(from), camera_of(to), k);
+        self.engine.travel_to(place_of(from), place_of(to), k);
     }
 
     /// Five numbers for every camera that will be needed soon: tiles of these
@@ -24,14 +24,15 @@ impl Map {
             .as_chunks::<5>()
             .0
             .iter()
-            .map(|c| camera_of(c))
+            .map(|c| self.engine.camera_at(place_of(c)))
             .collect();
         self.engine.expect(&all);
     }
 
     /// How long that flight should take, ms.
     pub fn travel_time(&self, from: &[f64], to: &[f64]) -> f64 {
-        self.engine.travel_time(camera_of(from), camera_of(to))
+        let [a, b] = [from, to].map(|c| self.engine.camera_at(place_of(c)));
+        self.engine.travel_time(a, b)
     }
 
     /// The led camera stands still.

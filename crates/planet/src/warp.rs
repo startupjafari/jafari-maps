@@ -144,6 +144,28 @@ impl Sources {
         (whole / (finest * 1.1)).log2().ceil().clamp(0.0, 22.0) as u8
     }
 
+    /// `false`: nothing of the sources is in this tile. Maps of a pole alone
+    /// leave most of the deep tiles empty.
+    pub fn reach(&self, frame: Frame, t: TileId) -> bool {
+        self.parts.iter().any(|p| {
+            let r = &p.raster;
+            let Some((south, edge)) = r.grid.edge(r.width, r.height) else {
+                return true;
+            };
+            let up = match (frame, south) {
+                (Frame::Main, _) => {
+                    let n = 2f64.powi(t.z.into());
+                    let lat = |y: u32| unproject(0.0, f64::from(y) / n).1;
+                    if south { -lat(t.y + 1) } else { lat(t.y) }
+                }
+                (Frame::North, false) | (Frame::South, true) => nearest_to_pole(t),
+                _ => return true,
+            };
+            // Half a degree for the samples around the edge.
+            up >= edge - 0.5
+        })
+    }
+
     pub fn warper(&self, frame: Frame) -> Warper<'_> {
         Warper {
             sources: self,
@@ -151,6 +173,7 @@ impl Sources {
             readers: self.parts.iter().map(|p| p.raster.reader()).collect(),
             one: vec![0.0; self.bands],
             mean: vec![(0.0, 0.0); self.bands],
+            left: vec![1.0; self.bands],
         }
     }
 }
@@ -162,6 +185,8 @@ pub struct Warper<'a> {
     readers: Vec<Reader<'a>>,
     one: Vec<f32>,
     mean: Vec<(f64, f64)>,
+    /// The part of a sample that no source has given yet.
+    left: Vec<f64>,
 }
 
 impl Warper<'_> {
@@ -173,23 +198,32 @@ impl Warper<'_> {
             let (lon, lat) = unproject((x / n).rem_euclid(1.0), y / n);
             self.frame.inverse(lon, lat)
         };
-        out.fill(f32::NAN);
+        self.left.fill(1.0);
+        out.fill(0.0);
         let (lon, lat) = place(x, y);
         // Of the map, not of the ground: Mercator grows with the latitude.
         let apart = std::f64::consts::TAU * self.sources.radius / n
             * unproject(0.5, y / n).1.to_radians().cos();
         let sources = self.sources;
-        for (part, reader) in sources.parts.iter().zip(&mut self.readers) {
+        // From the upper one down: what is covered is not read below, and a map
+        // of the whole body is slow to read around a pole.
+        for (part, reader) in sources.parts.iter().zip(&mut self.readers).rev() {
             let weight = part.weight(lat);
             if weight == 0.0 {
                 continue;
             }
             if self.sources.names {
+                if weight < 0.5 {
+                    continue;
+                }
                 reader.nearest(lon, lat, &mut self.one)?;
-                for (out, v) in out.iter_mut().zip(&self.one) {
-                    if !v.is_nan() && weight >= 0.5 {
-                        *out = *v;
+                for ((out, v), left) in out.iter_mut().zip(&self.one).zip(&mut self.left) {
+                    if !v.is_nan() && *left > 0.0 {
+                        (*out, *left) = (*v, 0.0);
                     }
+                }
+                if self.left.iter().all(|l| *l == 0.0) {
+                    break;
                 }
                 continue;
             }
@@ -219,17 +253,23 @@ impl Warper<'_> {
                     };
                 }
             }
-            for (out, v) in out.iter_mut().zip(&self.one) {
-                if v.is_nan() {
-                    continue;
+            for ((out, v), left) in out.iter_mut().zip(&self.one).zip(&mut self.left) {
+                if !v.is_nan() {
+                    *out += (f64::from(*v) * weight * *left) as f32;
+                    *left *= 1.0 - weight;
                 }
-                // Under a gap of the lower source there is nothing to mix.
-                *out = if out.is_nan() {
-                    *v
-                } else {
-                    (f64::from(*out) * (1.0 - weight) + f64::from(*v) * weight) as f32
-                };
             }
+            if self.left.iter().all(|l| *l == 0.0) {
+                break;
+            }
+        }
+        for (out, left) in out.iter_mut().zip(&self.left) {
+            // Over a gap of the lower source there was nothing to mix.
+            *out = match *left {
+                0.0 => *out,
+                1.0 => f32::NAN,
+                left => (f64::from(*out) / (1.0 - left)) as f32,
+            };
         }
         if sources.shift != (0.0, 1.0) {
             for v in out {
@@ -268,13 +308,18 @@ pub fn is_built(frame: Frame, t: TileId) -> bool {
     if frame == Frame::Main || t.z <= OVERVIEW {
         return true;
     }
+    nearest_to_pole(t) >= POLAR_FROM
+}
+
+/// Latitude in a polar frame of the point of a tile that is nearest to its
+/// pole, which is at 0, 0 there.
+fn nearest_to_pole(t: TileId) -> f64 {
     let n = 2f64.powi(t.z.into());
     let (w, north) = unproject(f64::from(t.x) / n, f64::from(t.y) / n);
     let (e, south) = unproject(f64::from(t.x + 1) / n, f64::from(t.y + 1) / n);
-    // The point of the tile that is nearest to the pole, at 0, 0.
     let nearest = |a: f64, b: f64| 0f64.clamp(a.min(b), a.max(b)).to_radians();
     let (lon, lat) = (nearest(w, e), nearest(south, north));
-    lat.cos() * lon.cos() >= POLAR_FROM.to_radians().sin()
+    (lat.cos() * lon.cos()).asin().to_degrees()
 }
 
 /// All tiles of a zoom that a frame has, in the order of the file.

@@ -109,6 +109,8 @@ pub struct LabelSource {
     /// units; 0 when the label is not bound to an area.
     pub room: f32,
     pub elevation: Option<i32>,
+    /// Borrows the name of a larger neighbour, see [`keys::MINOR`].
+    pub minor: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -590,6 +592,7 @@ fn label(f: &TileFeature) -> LabelSource {
             .unwrap_or(0),
         capital: f.int(keys::CAPITAL).unwrap_or(0).clamp(0, 9) as u8,
         elevation: f.int(keys::ELEVATION).and_then(|v| i32::try_from(v).ok()),
+        minor: f.int(keys::MINOR) == Some(1),
         ..LabelSource::default()
     }
 }
@@ -892,6 +895,7 @@ impl Prepared {
             o.push(l.capital);
             o.extend(l.room.to_le_bytes());
             varint::put_signed(&mut o, l.elevation.map_or(i64::MIN, i64::from));
+            o.push(u8::from(l.minor));
         }
         o
     }
@@ -963,6 +967,7 @@ impl Prepared {
                 capital,
                 room,
                 elevation: i32::try_from(c.signed()?).ok(),
+                minor: c.u8()? == 1,
             });
         }
         Ok(p)
