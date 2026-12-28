@@ -40,6 +40,10 @@ name = "map_snapshot"
 required-features = ["native"]
 
 [[example]]
+name = "body_snapshot"
+required-features = ["native"]
+
+[[example]]
 name = "map_effects"
 required-features = ["native"]
 

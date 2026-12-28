@@ -5,6 +5,9 @@ struct Sky {
     turn: vec4f,
     // Haze, stars, samples along a ray.
     show: vec4f,
+    // From the axes of the sky to those of the map on another body; the fourth number of the first one is 1 when they are
+    // there.
+    axes: array<vec4f, 3>,
 }
 
 @group(2) @binding(0) var<uniform> sky: Sky;
@@ -100,7 +103,10 @@ fn fs_space(in: SkyOut) -> @location(0) vec4f {
     let l = look(in.screen);
     var color = SPACE;
     let off = length(l.ray - g.sun.xyz);
-    if g.sun_globe.w > 0.0 {
+    if g.more.w > 0.0 {
+        // Nothing around the Sun shines without air.
+        color = vec3f(1.0, 0.98, 0.94) * (1.0 - smoothstep(0.0042, 0.0056, off)) * step(1e-6, g.sun_globe.w);
+    } else if g.sun_globe.w > 0.0 {
         color += vec3f(1.0, 0.98, 0.94) * (1.0 - smoothstep(0.0042, 0.0056, off)) + vec3f(1.0, 0.93, 0.82) * 0.3 * exp(-off / 0.016);
     }
     let shell = (1.0 + TOP) * (1.0 + TOP) - l.near * l.near;
@@ -157,7 +163,10 @@ struct StarOut {
 @vertex
 fn vs_star(@builtin(vertex_index) i: u32, @location(0) to: vec3f, @location(1) look: vec2f, @location(2) color: vec3f) -> StarOut {
     let out = to.x * sky.turn.x + to.y * sky.turn.y;
-    let d = vec3f(to.y * sky.turn.x - to.x * sky.turn.y, out * g.misc.x - to.z * g.misc.y, out * g.misc.y + to.z * g.misc.x);
+    var d = vec3f(to.y * sky.turn.x - to.x * sky.turn.y, out * g.misc.x - to.z * g.misc.y, out * g.misc.y + to.z * g.misc.x);
+    if sky.axes[0].w > 0.0 {
+        d = vec3f(dot(to, sky.axes[0].xyz), dot(to, sky.axes[1].xyz), dot(to, sky.axes[2].xyz));
+    }
     let o = (g.eye.xyz + vec3f(0.0, 0.0, g.globe.y)) / g.globe.y;
     let b = -dot(o, d);
     let near = length(o + d * b);

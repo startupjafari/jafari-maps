@@ -45,6 +45,8 @@ pub(super) struct Raised {
 
 pub(super) struct SliceTarget {
     pub(super) size: [u32; 2],
+    /// Counts targets.
+    pub(super) made: u64,
     pub(super) color: wgpu::TextureView,
     /// One; with a divider the ground as it is left and right of it. Each half
     /// is cut on the screen: in the pictures, which know no heights, a line
@@ -53,6 +55,7 @@ pub(super) struct SliceTarget {
 }
 
 pub(super) struct Half {
+    /// One by one, then all together.
     pub(super) layers: Vec<wgpu::TextureView>,
     pub(super) group: wgpu::BindGroup,
     /// The state of the map these pictures show.
@@ -68,7 +71,23 @@ pub(super) struct Slice {
     pub(super) until: f64,
 }
 
+/// One picture to draw.
+pub(super) struct Canvas<'a> {
+    pub(super) number: usize,
+    pub(super) slice: &'a Slice,
+    pub(super) size: [u32; 2],
+    pub(super) color: &'a wgpu::TextureView,
+    pub(super) layer: &'a wgpu::TextureView,
+    pub(super) side: Side,
+}
+
 impl Slice {
+    /// As the shaders know it, `Globals.slices`.
+    pub(super) fn uniform(&self) -> [f32; 4] {
+        let ([l, r], [n, a]) = (self.across, self.ahead);
+        [l, 1.0 / (r - l), a, 1.0 / (a - n)].map(|v| v as f32)
+    }
+
     /// Size of the pictures. A tilted map needs few rows for much ground.
     fn texture(view: &View) -> [u32; 2] {
         let ratio = view.viewport.ratio.min(2.0);
@@ -249,7 +268,7 @@ impl Renderer {
         slices: &[Slice; SLICES],
         (number, side): (usize, Side),
     ) {
-        let key = f.relief.as_ref().map_or(0, |r| r.key);
+        let key = self.ground_key(f);
         let target = self.raised.as_mut().and_then(|r| r.target.as_mut());
         let Some(half) = target.and_then(|t| t.halves.get_mut(number)) else {
             return;
@@ -259,61 +278,91 @@ impl Renderer {
             return;
         }
         half.key = key;
+        let Some(t) = self.raised.as_ref().and_then(|r| r.target.as_ref()) else {
+            return;
+        };
+        for (i, slice) in slices.iter().enumerate() {
+            let canvas = Canvas {
+                number: i,
+                slice,
+                size: t.size,
+                color: &t.color,
+                layer: &t.halves[number].layers[i],
+                side,
+            };
+            self.paint_slice(encoder, f, effects, globals, &canvas);
+        }
+    }
+
+    /// Identity of what lies on the ground now.
+    pub(super) fn ground_key(&self, f: &Frame) -> u64 {
+        let key = f.relief.as_ref().map_or(0, |r| r.key);
+        // Shadows of mountains come when they are ready.
+        key.wrapping_add(self.sunlit.as_ref().map_or(0, |s| s.version << 1))
+    }
+
+    /// Draws the flat map from above into one slice.
+    pub(super) fn paint_slice(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        f: &Frame,
+        effects: &Effects,
+        globals: &Globals,
+        c: &Canvas,
+    ) {
         let (Some(r), clear) = (&self.raised, globals.land.map(f64::from)) else {
             return;
         };
-        let Some(t) = &r.target else { return };
-        let half = &t.halves[number];
-        for (i, s) in slices.iter().enumerate() {
-            let mut g = *globals;
-            g.matrix = s.matrix(f.view);
-            let [l, a] = [s.across[1] - s.across[0], s.ahead[1] - s.ahead[0]];
-            let texels = (f64::from(t.size[0]) / l).min(f64::from(t.size[1]) / a);
-            // One texel here is what one device pixel is on the screen.
-            g.misc[2] = texels as f32;
-            g.eye[3] = 1.0;
-            if f.view.globe > 0.0 {
-                // A slice shows the globe from high above its centre.
-                g.eye[..3].copy_from_slice(&[0.0, 0.0, g.globe[1] * 1e3]);
-            }
-            let slant = f.view.camera.pitch.to_radians().sin() / f.view.distance;
-            let (sb, cb) = f.view.camera.bearing.to_radians().sin_cos();
-            g.flat_map = [(sb * slant) as f32, (-cb * slant) as f32, 0.0, 1.0];
-            self.gpu
-                .queue
-                .write_buffer(&r.globals[i], 0, bytemuck::bytes_of(&g));
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("slice"),
-                color_attachments: &[Some(attachment(
-                    &t.color,
-                    Some(&half.layers[i]),
-                    wgpu::Color {
-                        r: clear[0],
-                        g: clear[1],
-                        b: clear[2],
-                        a: 1.0,
-                    },
-                ))],
-                ..Default::default()
-            });
-            let shown = |p: Placement| s.touches(f.view, p);
-            let onto = Onto {
-                group: &r.groups[i],
-                shown: &shown,
-                cut: Cut::Half(side),
-            };
-            let slopes = Slopes {
-                shade: Some(&r.shade),
-                classes: r.slopes.as_ref(),
-            };
-            self.flat_layers(&mut pass, f, &r.layers, slopes, &onto);
-            let stage = Stage::Ground { slice: true };
-            let drape = |pass: &mut wgpu::RenderPass, lit: &Lit| {
-                self.drape(pass, f, lit, &r.groups[i], &shown);
-            };
-            effects.draw(stage, &self.gpu, &r.groups[i], &mut pass, f, &drape);
-            self.overlay(&mut pass, f, &r.layers, &r.groups[i]);
+        let (i, s) = (c.number, c.slice);
+        let mut g = *globals;
+        g.matrix = s.matrix(f.view);
+        g.slices[0] = s.uniform();
+        let [l, a] = [s.across[1] - s.across[0], s.ahead[1] - s.ahead[0]];
+        let texels = (f64::from(c.size[0]) / l).min(f64::from(c.size[1]) / a);
+        // One texel here is what one device pixel is on the screen.
+        g.misc[2] = texels as f32;
+        g.eye[3] = 1.0;
+        if f.view.globe > 0.0 {
+            // A slice shows the globe from high above its centre.
+            g.eye[..3].copy_from_slice(&[0.0, 0.0, g.globe[1] * 1e3]);
         }
+        let slant = f.view.camera.pitch.to_radians().sin() / f.view.distance;
+        let (sb, cb) = f.view.camera.bearing.to_radians().sin_cos();
+        g.flat_map = [(sb * slant) as f32, (-cb * slant) as f32, 0.0, 1.0];
+        self.gpu
+            .queue
+            .write_buffer(&r.globals[i], 0, bytemuck::bytes_of(&g));
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("slice"),
+            color_attachments: &[Some(attachment(
+                c.color,
+                Some(c.layer),
+                wgpu::Color {
+                    r: clear[0],
+                    g: clear[1],
+                    b: clear[2],
+                    a: 1.0,
+                },
+            ))],
+            ..Default::default()
+        });
+        let shown = |p: Placement| s.touches(f.view, p);
+        let onto = Onto {
+            group: &r.groups[i],
+            shown: &shown,
+            cut: Cut::Half(c.side),
+        };
+        let slopes = Slopes {
+            shade: Some(&r.shade),
+            classes: r.slopes.as_ref(),
+        };
+        self.flat_layers(&mut pass, f, &r.layers, slopes, &onto);
+        let stage = Stage::Ground { slice: true };
+        let drape = |pass: &mut wgpu::RenderPass, lit: &Lit| {
+            self.drape(pass, f, lit, &r.groups[i], &shown);
+        };
+        effects.draw(stage, &self.gpu, &r.groups[i], &mut pass, f, &drape);
+        self.overlay(&mut pass, f, &r.layers, &r.groups[i]);
     }
 
     /// Shadows on the ground of a slice, which knows no heights by itself.
@@ -456,8 +505,10 @@ impl Renderer {
                 texture_binding_view_dimension: None,
             })
         };
+        self.targets_made += 1;
         let mut target = old.unwrap_or_else(|| SliceTarget {
             size,
+            made: self.targets_made,
             color: make(1, SLICE_SAMPLES).create_view(&Default::default()),
             halves: Vec::new(),
         });
@@ -478,6 +529,7 @@ impl Renderer {
                             ..Default::default()
                         })
                     })
+                    .chain([all.clone()])
                     .collect(),
                 group: view_group(&self.gpu.device, &r.layout, &[&all]),
                 key: 0,
@@ -489,5 +541,6 @@ impl Renderer {
     /// Frees what only the raised surface needs.
     pub fn drop_raised(&mut self) {
         self.raised = None;
+        self.draped = None;
     }
 }

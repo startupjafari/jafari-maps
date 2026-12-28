@@ -310,6 +310,7 @@ impl Renderer {
         if covered {
             classes(pass);
         }
+        self.sunshine(pass, f, onto);
         // Elsewhere they come after the night, see `Renderer::draw`.
         if f.raised() {
             self.sheets(pass, f, &p.lights, true, onto);
