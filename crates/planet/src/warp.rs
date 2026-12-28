@@ -12,6 +12,7 @@ use crate::read::{Raster, Reader};
 use anyhow::{Result, ensure};
 use geocore::mercator::{TileId, unproject};
 use geocore::{Body, Frame};
+use std::sync::Arc;
 
 /// Steps on a side of a tile.
 pub const SIDE: usize = 256;
@@ -86,11 +87,13 @@ impl Part {
 /// Sources one over another: the first one below, each next one where it has
 /// something to say.
 pub struct Sources {
-    parts: Vec<Part>,
+    parts: Arc<Vec<Part>>,
     bands: usize,
     radius: f64,
     /// Numbers that are names are never averaged.
     names: bool,
+    /// Taken from every number, and what the rest is divided by.
+    shift: (f64, f64),
 }
 
 impl Sources {
@@ -102,11 +105,22 @@ impl Sources {
             "sources with other numbers of bands"
         );
         Ok(Self {
-            parts,
+            parts: Arc::new(parts),
             bands,
             radius: body.radius,
             names,
+            shift: (0.0, 1.0),
         })
+    }
+
+    /// The same with numbers as a file keeps them: `v * scale + offset` is
+    /// what they are here.
+    pub fn stored_as(&self, scale: f64, offset: f64) -> Self {
+        Self {
+            parts: self.parts.clone(),
+            shift: (offset, scale),
+            ..*self
+        }
     }
 
     pub fn bands(&self) -> usize {
@@ -164,7 +178,8 @@ impl Warper<'_> {
         // Of the map, not of the ground: Mercator grows with the latitude.
         let apart = std::f64::consts::TAU * self.sources.radius / n
             * unproject(0.5, y / n).1.to_radians().cos();
-        for (part, reader) in self.sources.parts.iter().zip(&mut self.readers) {
+        let sources = self.sources;
+        for (part, reader) in sources.parts.iter().zip(&mut self.readers) {
             let weight = part.weight(lat);
             if weight == 0.0 {
                 continue;
@@ -214,6 +229,11 @@ impl Warper<'_> {
                 } else {
                     (f64::from(*out) * (1.0 - weight) + f64::from(*v) * weight) as f32
                 };
+            }
+        }
+        if sources.shift != (0.0, 1.0) {
+            for v in out {
+                *v = ((f64::from(*v) - sources.shift.0) / sources.shift.1) as f32;
             }
         }
         Ok(())

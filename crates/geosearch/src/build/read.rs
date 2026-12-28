@@ -654,7 +654,12 @@ fn object(f: &Feature) -> Option<Object> {
     };
     let signs = Signs {
         class: f.class,
-        size,
+        // A landform of another body is a point with a diameter.
+        size: if f.class.is_landform() {
+            number(a, "diameter_m")
+        } else {
+            size
+        },
         named: !names.is_empty(),
         population: number(a, "population"),
         capital: a.get("capital").is_some_and(|c| c == "yes" || c == "2"),
