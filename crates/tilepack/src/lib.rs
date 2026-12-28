@@ -4,7 +4,12 @@
 //! Files come from strangers: whatever one says ends in a value or an error,
 //! never in a panic and never in memory that its size does not justify.
 
+pub mod cog;
+pub mod grid;
+pub mod mbtiles;
 pub mod pmtiles;
+pub mod tiles3d;
+pub mod zip;
 
 use std::fs::File;
 use std::io::Read;
@@ -28,6 +33,26 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+impl From<geoformat::Error> for Error {
+    fn from(e: geoformat::Error) -> Self {
+        match e {
+            geoformat::Error::Io(e) => Self::Io(e),
+            _ => Self::Damaged("a grid of numbers"),
+        }
+    }
+}
+
+impl From<geosource::geotiff::TiffError> for Error {
+    fn from(e: geosource::geotiff::TiffError) -> Self {
+        use geosource::geotiff::TiffError;
+        match e {
+            TiffError::Io(e) => Self::Io(e),
+            TiffError::Broken(e) => Self::Damaged(e),
+            TiffError::Unsupported(e) => Self::Unsupported(e),
+        }
+    }
+}
 
 impl From<geocore::varint::Corrupt> for Error {
     fn from(e: geocore::varint::Corrupt) -> Self {
