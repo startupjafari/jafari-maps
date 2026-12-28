@@ -5,8 +5,35 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const FILE: &str = "layers.json";
+/// Layers that were left out and why; it is there only if there are any.
+pub const SKIPPED: &str = "skipped.json";
 /// Where the numbers of a layer may come from, see [`Values::from`].
 pub const TERRAIN: &str = "terrain";
+
+/// A layer that a dataset does not have although its files were at hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skipped {
+    pub id: String,
+    pub names: Text,
+    /// The files that it would be made of.
+    pub product: String,
+    pub reason: Text,
+}
+
+impl Skipped {
+    pub fn no_values(info: &Info) -> Self {
+        Self {
+            id: info.id.clone(),
+            names: info.names.clone(),
+            product: info.source.product.clone(),
+            reason: Text::new(
+                "дереккөз файлдарында бұл қабаттың бірде-бір өлшенген мәні жоқ",
+                "в файлах источника нет ни одного измеренного значения этого слоя",
+                "the files of the source have no measured value of this layer at all",
+            ),
+        }
+    }
+}
 
 /// The same in the three languages.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

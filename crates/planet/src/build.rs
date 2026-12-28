@@ -51,8 +51,21 @@ pub struct Builder<'a> {
     former: Option<(PathBuf, Done)>,
     manifest: Manifest,
     layers: Vec<layers::Info>,
+    skipped: Vec<layers::Skipped>,
     told: Told<'a>,
 }
+
+/// The files are readable and have no value for any place of a frame.
+#[derive(Debug)]
+struct Nothing;
+
+impl std::fmt::Display for Nothing {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the sources have nothing for it")
+    }
+}
+
+impl std::error::Error for Nothing {}
 
 /// A layer of numbers or pictures.
 pub struct Layer {
@@ -73,6 +86,8 @@ pub struct Layer {
     pub range: (f64, f64),
     /// Stands for the sources: another one makes the files anew.
     pub stamp: String,
+    /// Records of the registry that it needs: id and version.
+    pub records: Vec<(String, String)>,
 }
 
 /// `terrain.jgf`, `terrain-north.jgf`…
@@ -145,6 +160,7 @@ impl<'a> Builder<'a> {
             former,
             manifest,
             layers: Vec::new(),
+            skipped: Vec::new(),
             told,
         })
     }
@@ -267,7 +283,7 @@ impl<'a> Builder<'a> {
             let part = |f: f32| told(name, f * 0.95);
             grow(&mut s, sources, frame, max_zoom, content, &part)?;
             let keys = s.keys();
-            ensure!(!keys.is_empty(), "the sources have nothing for it");
+            ensure!(!keys.is_empty(), Nothing);
             let mut file = ContainerWriter::create(path, FileKind::Raster)?;
             let meta = serde_json::Value::Object(meta).to_string();
             file.section(geoformat::features::TAG_META, meta.as_bytes())?;
@@ -297,8 +313,9 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Pictures and numbers of a layer, and its line in `layers.json`.
-    pub fn layer(&mut self, layer: Layer) -> Result<()> {
+    /// Pictures and numbers of a layer, and its line in `layers.json`. `false`:
+    /// its sources have no value at all, and it is among the skipped ones.
+    pub fn layer(&mut self, layer: Layer) -> Result<bool> {
         let Layer {
             mut info,
             sources,
@@ -309,6 +326,7 @@ impl<'a> Builder<'a> {
             from_terrain,
             range,
             stamp,
+            records: _,
         } = layer;
         let palette = Palette::new(&paint, info.legend.as_ref())?;
         let content = match (&palette, &info.legend) {
@@ -325,10 +343,17 @@ impl<'a> Builder<'a> {
         let names = content == Content::Names;
         info.frames.clear();
         info.values = None;
+        let mut empty = Vec::new();
         for frame in frames {
             let zoom = max_zoom.unwrap_or(sources.best_zoom(frame));
             let stamp = format!("{stamp}\n{zoom}");
-            self.pictures(&info, &sources, frame, zoom, content, &palette, &stamp)?;
+            match self.pictures(&info, &sources, frame, zoom, content, &palette, &stamp) {
+                Err(e) if e.is::<Nothing>() => {
+                    empty.push((frame, e));
+                    continue;
+                }
+                done => done?,
+            }
             let zooms = layers::Zooms {
                 min_zoom: 0,
                 max_zoom: zoom,
@@ -364,9 +389,20 @@ impl<'a> Builder<'a> {
                 decimals: *decimals,
             });
         }
+        if info.frames.is_empty() {
+            for (frame, _) in empty {
+                self.sweep(None, &layer_file(&info.id, frame, "pmtiles"))?;
+            }
+            self.skipped.push(layers::Skipped::no_values(&info));
+            return Ok(false);
+        }
+        // Something is wrong with a layer that lacks one frame only.
+        if let Some((_, e)) = empty.pop() {
+            return Err(e);
+        }
         info.check()?;
         self.layers.push(info);
-        Ok(())
+        Ok(true)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -401,9 +437,10 @@ impl<'a> Builder<'a> {
             grow(&mut s, sources, frame, zoom, content, &|f| {
                 told(&name, f * 0.8);
             })?;
+            let keys = s.keys();
+            ensure!(!keys.is_empty(), Nothing);
             let options = pmtiles::Options::pictures(TileType::Webp, metadata);
             let mut out = pmtiles::Writer::create(path, options)?;
-            let keys = s.keys();
             for (i, batch) in keys.chunks(256).enumerate() {
                 told(&name, 0.8 + 0.2 * (i * 256) as f32 / keys.len() as f32);
                 let ready: Vec<Option<Vec<u8>>> = batch
@@ -434,6 +471,10 @@ impl<'a> Builder<'a> {
         let text = serde_json::to_string_pretty(&self.layers)? + "\n";
         let stamp = text.clone();
         self.file(layers::FILE, &stamp, |p| write_text(p, &text))?;
+        if !self.skipped.is_empty() {
+            let text = serde_json::to_string_pretty(&self.skipped)? + "\n";
+            self.file(layers::SKIPPED, &text, |p| write_text(p, &text))?;
+        }
         let deepest = (self.layers.iter())
             .flat_map(|l| l.frames.values().map(|z| z.max_zoom))
             .max();
@@ -544,6 +585,85 @@ mod tests {
             (text("1/a.json"), text("2/a.json")),
             ("x".into(), "w".into())
         );
+    }
+
+    #[test]
+    fn a_layer_without_a_value_is_left_out_and_other_errors_stop() {
+        use crate::read::{Grid, Raster};
+        use crate::warp::Part;
+        let root = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let known = geosource::registry::source("lend").unwrap();
+        let manifest = serde_json::from_value(serde_json::json!({
+            "schema": manifest::SCHEMA, "id": "moon", "version": "1", "body": "moon",
+            "names": {}, "bbox": [-180, -90, 180, 90], "min_zoom": 0, "max_zoom": 0,
+            "created": "", "sources": [SourceRecord::new(known, "1", None)],
+        }))
+        .unwrap();
+        let layer = |id: &str, data: Vec<f32>, whole: bool| {
+            let text = serde_json::json!({"kk": id, "ru": id, "en": id});
+            let info = serde_json::from_value(serde_json::json!({
+                "id": id, "group": "temperature", "names": text, "description": text,
+                "frames": {}, "coverage": "global", "default_opacity": 1, "base": false,
+                "legend": {"kind": "ramp", "unit": "1", "stops": [[0, "#000000"], [9, "#ffffff"]]},
+                "values": null, "resolution_m": 1000, "acquired": ["", ""], "published": "",
+                "source": {"id": "lend", "product": "a.dat", "url": "https://a", "citation": "a",
+                    "license": known.license, "attribution": known.attribution},
+                "processing": text, "caveat": null,
+            }))
+            .unwrap();
+            let body = &geocore::body::MOON;
+            let grid = if whole {
+                Grid::whole(36, 18, -180.0)
+            } else {
+                Grid::Cylindrical {
+                    lon: -1.75,
+                    lat: 0.85,
+                    step: (0.1, -0.1),
+                }
+            };
+            let map = Raster::from_memory(grid, 36, 18, &data).unwrap();
+            Layer {
+                info,
+                sources: Sources::new(vec![Part::everywhere(map)], body, false).unwrap(),
+                paint: Paint::Legend,
+                frames: Frame::ALL.into(),
+                max_zoom: Some(1),
+                values: Some(("1".into(), 1)),
+                from_terrain: false,
+                range: (0.0, 9.0),
+                stamp: id.into(),
+                records: Vec::new(),
+            }
+        };
+        let dir = root.path().join("1");
+        let mut b = Builder::new(&dir, work.path(), manifest, &|_, _| {}).unwrap();
+        let (none, some) = (vec![f32::NAN; 36 * 18], vec![5.0; 36 * 18]);
+        assert!(!b.layer(layer("nothing", none, true)).unwrap());
+        assert!(b.layer(layer("full", some.clone(), true)).unwrap());
+        // Values only where the maps of the poles do not reach, though all
+        // frames were promised.
+        assert!(b.layer(layer("half", some.clone(), false)).is_err());
+        // And a layer that cannot be painted.
+        let mut bad = layer("bad", some, true);
+        bad.info.legend = None;
+        assert!(b.layer(bad).is_err());
+        let m = b.finish().unwrap();
+        assert!(!m.files.keys().any(|f| f.starts_with("nothing")));
+        assert!(std::fs::read_dir(work.path()).unwrap().all(|f| {
+            let name = f.unwrap().file_name();
+            !name.to_string_lossy().starts_with("nothing")
+        }));
+        let ids = |l: &[layers::Info]| l.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(&layers::read(&dir.join(layers::FILE)).unwrap()),
+            ["full"]
+        );
+        let text = std::fs::read(dir.join(layers::SKIPPED)).unwrap();
+        let skipped: Vec<layers::Skipped> = serde_json::from_slice(&text).unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].id, "nothing");
+        assert!(m.files.contains_key(layers::SKIPPED));
     }
 
     #[test]

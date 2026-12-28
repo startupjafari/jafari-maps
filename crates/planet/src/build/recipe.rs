@@ -293,8 +293,18 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
     drop(sources);
 
     for l in science.layers {
+        // Its files name their sources, so these come first.
+        let others = b.manifest.sources.clone();
         b.source(record(&l.info.source.id, &l.info.published)?);
-        b.layer(l)?;
+        for (id, version) in &l.records {
+            b.source(record(id, version)?);
+        }
+        if !b.layer(l)? {
+            b.manifest.sources = others;
+            if let Some(s) = b.skipped.last() {
+                eprintln!("the layer {} is left out: {}", s.id, s.reason.en);
+            }
+        }
     }
     for (id, version) in &science.sources {
         b.source(record(id, version)?);

@@ -12,7 +12,7 @@ use crate::read::{Raster, Reader};
 use anyhow::{Result, ensure};
 use geocore::mercator::{TileId, unproject};
 use geocore::{Body, Frame};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Steps on a side of a tile.
 pub const SIDE: usize = 256;
@@ -23,6 +23,8 @@ pub const OVERVIEW: u8 = 4;
 /// Most places along a side of a sample that its mean is made of. They are
 /// spread evenly, so far coarser samples are still means, of a selection.
 const MOST: usize = 24;
+/// Step of the small copies of large sources: finer than the overview.
+const SMALL: f64 = 360.0 / 5760.0;
 
 /// How the samples of a tile lie on its square.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +52,8 @@ pub struct Part {
     /// numbers below zero: everywhere.
     pub from: f64,
     pub full: f64,
+    /// See [`Sources::prepare`].
+    small: OnceLock<Option<Raster>>,
 }
 
 impl Part {
@@ -58,6 +62,7 @@ impl Part {
             raster,
             from: -1.0,
             full: -1.0,
+            small: OnceLock::new(),
         }
     }
 
@@ -68,6 +73,7 @@ impl Part {
             raster,
             from: edge,
             full,
+            small: OnceLock::new(),
         }
     }
 
@@ -166,11 +172,27 @@ impl Sources {
         })
     }
 
+    /// Reads large sources once into small copies. Away from its pole a polar
+    /// frame has only the overview, and that lies over the whole body: without
+    /// them every tile of it goes through all of a file.
+    pub fn prepare(&self) -> Result<()> {
+        if !self.names {
+            for p in self.parts.iter().filter(|p| p.small.get().is_none()) {
+                let small = p.raster.overview(SMALL)?;
+                let _ = p.small.set(small);
+            }
+        }
+        Ok(())
+    }
+
     pub fn warper(&self, frame: Frame) -> Warper<'_> {
         Warper {
             sources: self,
             frame,
             readers: self.parts.iter().map(|p| p.raster.reader()).collect(),
+            small: (self.parts.iter())
+                .map(|p| Some(p.small.get()?.as_ref()?.reader()))
+                .collect(),
             one: vec![0.0; self.bands],
             mean: vec![(0.0, 0.0); self.bands],
             left: vec![1.0; self.bands],
@@ -183,6 +205,7 @@ pub struct Warper<'a> {
     sources: &'a Sources,
     frame: Frame,
     readers: Vec<Reader<'a>>,
+    small: Vec<Option<Reader<'a>>>,
     one: Vec<f32>,
     mean: Vec<(f64, f64)>,
     /// The part of a sample that no source has given yet.
@@ -207,7 +230,9 @@ impl Warper<'_> {
         let sources = self.sources;
         // From the upper one down: what is covered is not read below, and a map
         // of the whole body is slow to read around a pole.
-        for (part, reader) in sources.parts.iter().zip(&mut self.readers).rev() {
+        let overview = self.frame != Frame::Main && z <= OVERVIEW;
+        let readers = self.readers.iter_mut().zip(&mut self.small);
+        for (part, (reader, small)) in sources.parts.iter().zip(readers).rev() {
             let weight = part.weight(lat);
             if weight == 0.0 {
                 continue;
@@ -227,7 +252,11 @@ impl Warper<'_> {
                 }
                 continue;
             }
-            let spacing = part.raster.grid.spacing(self.sources.radius);
+            let reader = match small {
+                Some(small) if overview => small,
+                _ => reader,
+            };
+            let spacing = reader.raster().grid.spacing(self.sources.radius);
             let k = ((apart / spacing).round() as usize).clamp(1, MOST);
             if k == 1 {
                 reader.sample(lon, lat, &mut self.one)?;

@@ -112,13 +112,6 @@ pub fn collect(shelf: &Shelf, body: &'static Body) -> Result<Science> {
     let find = |name: &str| shelf.one(name).map(Path::to_owned);
     let (made, missing) = layers(&find, body)?;
     science.layers = made;
-    // A layer names one source; the others of its set are recorded as well.
-    for e in entries()? {
-        for s in chosen(&e, &find, body)?.unwrap_or_default() {
-            let day = s.product.published.unwrap_or("0").to_owned();
-            science.sources.push((s.product.source.to_owned(), day));
-        }
-    }
     if !missing.is_empty() {
         eprintln!("no files for the layers: {}", missing.join(", "));
     }
@@ -222,6 +215,9 @@ fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
     let stamp = format!("{}{}", stamp(&files)?, serde_json::to_string(&e.legend)?);
     let products: Vec<_> = set.iter().map(|s| s.product).collect();
     let info = info(&e, &products)?;
+    // The line of a layer names one source; its files need all of them.
+    let record = |p: &&Product| (p.source.to_owned(), p.published.unwrap_or("0").to_owned());
+    let records = products.iter().map(record).collect();
     let from_terrain = (e.values.as_ref())
         .is_some_and(|v| v.from.as_deref() == Some(crate::build::layers::TERRAIN));
     let (values, range) = match e.values {
@@ -238,6 +234,7 @@ fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
         from_terrain,
         range,
         stamp,
+        records,
     })
 }
 
@@ -399,7 +396,7 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
 
 /// Unpacked blocks that the maps of a layer keep together, bytes. A pole on a
 /// map of 400 m needs all rows from 60° on.
-const KEPT: usize = 512 << 20;
+const KEPT: usize = 768 << 20;
 
 /// The mosaic of the USGS is the same photographs in bytes; those of the poles
 /// have the share of the light that the ground sends back. A line through 1209
