@@ -19,6 +19,8 @@ const GOOD = 9;
 /** Longer gaps are pauses, ms, unless the map was waiting for the GPU all the time: so many of those are too much. */
 const PAUSE = 400;
 const STALLS = 3;
+/** A richer picture costs a heavy frame: it waits until the map has stood this long, ms. Turns of a wheel come one after another. */
+const REST = 400;
 
 export interface Learnt {
   profile: Profile;
@@ -83,26 +85,39 @@ export function remembered(): Learnt {
 export function watchQuality(map: JafariMap, auto: AutoQuality): () => void {
   // Frames of the browser say nothing: it has them also while the GPU is seconds behind. Those of the map count.
   let [last, frame, seen, ticks] = [0, 0, 0, 0];
+  let waiting = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const apply = () => {
+    waiting = false;
+    map.setProfile(auto.learnt.profile);
+    settings.set({ profile: auto.learnt.profile });
+    save('quality', auto.learnt);
+  };
   const tick = (now: number) => {
     frame = 0;
     if (!map.isMoving() || document.hidden) return void (last = ticks = 0);
     frame = requestAnimationFrame(tick);
     const { drawn, pixelRatio, recording } = map.stats();
     // Pictures of a film come as fast as they can be written: that says nothing of the device.
-    if (recording) return void (last = ticks = 0);
+    // While a step up waits the map is still drawn the old way: that says nothing of the new one.
+    if (recording || waiting) return void (last = ticks = 0);
     ticks++;
     if (last && drawn === seen) return;
     if (last) {
       const { profile } = auto.learnt;
       const whole = profile === 'performance' || pixelRatio >= Math.min(devicePixelRatio || 1, 3) * 0.99;
       if (auto.frame(now - last, whole, ticks > 10)) {
-        map.setProfile(auto.learnt.profile);
-        settings.set({ profile: auto.learnt.profile });
-        save('quality', auto.learnt);
+        waiting = LADDER.indexOf(auto.learnt.profile) > LADDER.indexOf(profile);
+        // A step down helps at once.
+        if (!waiting) apply();
       }
     }
     [last, seen, ticks] = [now, drawn, 0];
   };
-  const off = map.on('move', () => void (frame ||= requestAnimationFrame(tick)));
-  return () => (off(), cancelAnimationFrame(frame));
+  const rest = () => {
+    clearTimeout(timer);
+    if (waiting) timer = setTimeout(() => !map.isMoving() && apply(), REST);
+  };
+  const offs = [map.on('move', () => (clearTimeout(timer), void (frame ||= requestAnimationFrame(tick)))), map.on('moveend', rest)];
+  return () => (offs.forEach((off) => off()), clearTimeout(timer), cancelAnimationFrame(frame));
 }
