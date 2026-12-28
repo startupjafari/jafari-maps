@@ -104,7 +104,7 @@ function Place({ at, accuracy, sure }: { at: LngLat; accuracy: number | null; su
     <Line label={c.coords}>
       <span className="jm-num">{place(at, 4)}</span>
       <span className="cap muted small">
-        {sure && `${c.sure[sure]}. `}
+        {sure && `${c.sure[sure]}, `}
         {accuracy === null ? c.missions.noAccuracy : c.missions.accuracy(amount(accuracy, 'm'))}
       </span>
     </Line>

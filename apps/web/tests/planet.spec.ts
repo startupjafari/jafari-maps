@@ -60,6 +60,16 @@ const overlaps = (page: Page) =>
     for (const e of document.querySelectorAll<HTMLElement>('.modes > .mode > span')) if (e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).clipPath === 'none') bad.push(`cut: ${e.textContent}`);
     return bad;
   });
+/** Until the islands and the sheet stand still: on the way to its place a sheet does pass over them. */
+async function still(page: Page) {
+  let before = '';
+  for (let i = 0; i < 30; i++) {
+    const now = await page.evaluate(() => JSON.stringify([...document.querySelectorAll('.tools, .search, #sheet, .controls, .credit, .overs')].map((e) => e.getBoundingClientRect())));
+    if (now === before) return;
+    before = now;
+    await page.waitForTimeout(200);
+  }
+}
 async function whole(page: Page, name: string) {
   await look(page, name);
   expect(await overlaps(page), name).toEqual([]);
@@ -262,7 +272,7 @@ for (const lang of ['ru', 'kk', 'en'] as const)
         await expect(sheet(page)).toHaveCount(panel ? 1 : 0);
         if (lang === 'ru' && (w === 1920 || w === 390)) await whole(page, `moon-all-${panel.split('&')[0] || 'map'}`);
         else {
-          await page.waitForTimeout(350);
+          await still(page);
           expect(await overlaps(page), `${w} ${panel}`).toEqual([]);
         }
       }
@@ -277,7 +287,7 @@ test('the Earth keeps its tools in place beside the switch', async ({ page }) =>
     await expect(page.locator('#body-moon')).toBeVisible();
     for (const [w, h] of [WIDE, [1480, 900], [1440, 900], [1260, 800], [1024, 768], [820, 1180], [780, 1024], [720, 1024], PHONE] as const) {
       await page.setViewportSize({ width: w, height: h });
-      await page.waitForTimeout(150);
+      await still(page);
       await expect(page.locator('#body-moon')).toBeVisible();
       expect(await overlaps(page), `${lang} ${w}`).toEqual([]);
       if (process.env.SHOTS && lang === 'ru') await page.screenshot({ path: `${process.env.SHOTS}/earth-${w}.png` });
