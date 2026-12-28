@@ -8,7 +8,7 @@ export function LayerRow({ name, sub, icon: Icon, on, disabled, onTurn, more, op
   return (
     <li className="theme" data-on={on || undefined}>
       <div className="theme__head">
-        <button type="button" role="switch" className="theme__switch" aria-checked={on} aria-labelledby={id} aria-describedby={`${id}-n`} disabled={disabled} onClick={() => onTurn(!on)}>
+        <button type="button" role="switch" className="theme__switch" aria-checked={on} aria-labelledby={id} aria-describedby={sub ? `${id}-n` : undefined} disabled={disabled} onClick={() => onTurn(!on)}>
           <span className="theme__icon">
             <Icon size={20} aria-hidden />
           </span>
@@ -16,9 +16,11 @@ export function LayerRow({ name, sub, icon: Icon, on, disabled, onTurn, more, op
             <span id={id} className="theme__name">
               {name}
             </span>
-            <span id={`${id}-n`} className="theme__sub">
-              {sub}
-            </span>
+            {sub && (
+              <span id={`${id}-n`} className="theme__sub">
+                {sub}
+              </span>
+            )}
           </span>
           <span className="jm-switch__track" aria-hidden />
         </button>

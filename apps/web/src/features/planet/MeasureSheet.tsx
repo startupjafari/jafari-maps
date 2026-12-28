@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { Button, Note, Segmented, Skeleton, toast } from '@jafari/maps-ui';
-import { ChartSpline, CircleDot, Crosshair, Layers, Pentagon, Ruler, Trash2, Undo2 } from 'lucide-react';
+import { CircleDot, Crosshair, Layers, Pentagon, Ruler, Trash2, Undo2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { useLoad } from '../../lib/data';
@@ -15,11 +15,13 @@ import { Sheet } from '../Sheet';
 import { type Measured, measure, say } from './api';
 import { useBody, useWords } from './body';
 import { circle, curved, distance } from './geo';
-import { Relief3d } from './Relief3d';
+import { More } from './More';
 import { addPoint, crosses, type Kind, LEAST, ruler, setKind, useRuler } from './ruler';
 import { useAmount } from './words';
+import '../measure/measure.css';
 
-const ICONS = { line: Ruler, area: Pentagon, profile: ChartSpline, crater: CircleDot } as const;
+const ICONS = { line: Ruler, area: Pentagon, crater: CircleDot } as const;
+type Shown = Exclude<Kind, 'profile'>;
 /** A corner being dragged or a row of quick clicks is asked about once. */
 const PAUSE = 250;
 
@@ -27,8 +29,10 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const c = useWords();
   const f = useFormat();
-  const { radius } = useBody();
-  const { kind, points } = useRuler();
+  const { radius, dataset } = useBody();
+  const { kind: asked, points } = useRuler();
+  // Heights stand under every line: asked for alone, they are the same.
+  const kind: Shown = asked === 'profile' ? 'line' : asked;
   const [busy, setBusy] = useState(false);
   useMapClick((e) => {
     addPoint(e.lngLat);
@@ -55,7 +59,7 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
     <Sheet id="measure" title={t.measure.title} onClose={onClose} snap="half">
       <div className="section">
         <h3>{t.measure.kind}</h3>
-        <Segmented<Kind> label={t.measure.kind} value={kind} onChange={setKind} options={(['line', 'area', 'profile', 'crater'] as const).map((value) => ({ value, label: c.measure.kinds[value], icon: ICONS[value] }))} />
+        <Segmented<Shown> label={t.measure.kind} value={kind} onChange={setKind} options={(['line', 'area', 'crater'] as const).map((value) => ({ value, label: c.measure.kinds[value], icon: ICONS[value] }))} />
       </div>
       <div className="section">
         {crossing ? <Note tone="warning">{t.measure.crossing}</Note> : ready ? <Answer key={kind} kind={kind} points={points as LngLat[]} /> : <p className="muted">{c.measure.start[kind][Math.min(points.length, c.measure.start[kind].length - 1)]}</p>}
@@ -74,7 +78,7 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
           </Button>
         </div>
       </div>
-      {ready && kind === 'profile' && <Relief3d line={points as LngLat[]} />}
+      {ready && kind === 'line' && dataset.terrain && <Profile points={points as LngLat[]} />}
       {kind !== 'crater' && points.length > 2 && <Segments points={points} closed={kind === 'area'} />}
       <div className="section">
         <Note>{c.measure.sphere}</Note>
@@ -88,15 +92,14 @@ function useAnswer<K extends Kind>(kind: K, points: LngLat[]) {
   return useLoad<Measured[K]>(`${dataset.version} ${kind} ${JSON.stringify(points)}`, (s) => measure(id, kind, points, s), { delay: PAUSE, keep: true });
 }
 
-function Answer({ kind, points }: { kind: Kind; points: LngLat[] }) {
+function Answer({ kind, points }: { kind: Shown; points: LngLat[] }) {
   const { data, error, reload, waiting, loading } = useAnswer(kind, points);
   if (error) return <Failure error={error} retry={reload} waiting={waiting} />;
-  if (!data) return <Skeleton height={kind === 'profile' ? 232 : 52} />;
+  if (!data) return <Skeleton height={52} />;
   return (
     <div className="stack" aria-live="polite" aria-busy={loading || undefined}>
       {kind === 'line' && <Length of={data as Measured['line']} />}
       {kind === 'area' && <Area of={data as Measured['area']} />}
-      {kind === 'profile' && <Profile of={data as Measured['profile']} points={points} />}
       {kind === 'crater' && <Crater of={data as Measured['crater']} points={points} />}
     </div>
   );
@@ -117,15 +120,23 @@ function Area({ of }: { of: Measured['area'] }) {
   return <Figure value={f.area(of.area_m2)} sub={of.perimeter_m ? `${t.measure.perimeter} ${f.length(of.perimeter_m)}` : undefined} />;
 }
 
-function Profile({ of, points }: { of: Measured['profile']; points: LngLat[] }) {
+/** Heights along the line, as under a line of the Earth. */
+function Profile({ points }: { points: LngLat[] }) {
+  const t = useT();
   const c = useWords();
-  const f = useFormat();
   const { id } = useBody();
+  const { data, error, reload, waiting } = useAnswer('profile', points);
   const geometry = useMemo(() => curved(points), [points]);
-  if (!of.profile.height.some((h) => h !== null)) return <Note>{c.measure.noHeights}</Note>;
+  if (data?.profile.height.some((h) => h !== null))
+    return (
+      <div className="line-profile">
+        <Elevation sea={false} profile={data.profile} geometry={geometry} notes={<p className="muted small">{c.bodies[id]?.heights ?? c.heights}</p>} />
+      </div>
+    );
   return (
-    <div className="line-profile body-profile">
-      <Elevation sea={false} profile={of.profile} geometry={geometry} more={[[c.measure.length, f.length(of.length_m)]]} notes={<p className="muted small">{c.bodies[id]?.heights ?? c.heights}</p>} />
+    <div className="section">
+      <h3>{t.route.elevation}</h3>
+      {error ? <Failure error={error} retry={reload} waiting={waiting} /> : data ? <Note>{c.measure.noHeights}</Note> : <Skeleton height={232} />}
     </div>
   );
 }
@@ -154,9 +165,11 @@ function Crater({ of, points }: { of: Measured['crater']; points: LngLat[] }) {
           </div>
         ))}
       </dl>
-      <p className="muted small">
-        {c.bodies[id]?.heights ?? c.heights} {method}
-      </p>
+      <More>
+        <p className="muted small">
+          {c.bodies[id]?.heights ?? c.heights} {method}
+        </p>
+      </More>
     </>
   );
 }

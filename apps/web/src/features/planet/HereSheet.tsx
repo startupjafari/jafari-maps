@@ -14,9 +14,9 @@ import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { getValues, say } from './api';
 import { arrive, useBody, useWords } from './body';
+import { isMisread } from './LayerDetails';
 import { ReportButton } from './ReportButton';
 import { SkyHere } from './SkyHere';
-import { StandHere } from './Stand';
 import { useAmount, useReading } from './words';
 
 /** What all the layers say about one place, and what stands over it. */
@@ -57,7 +57,6 @@ function Here({ point, onClose }: { point: LngLat; onClose(): void }) {
         <SaveButton position={point} name={place} />
         <ReportButton at={point} name={place} />
       </div>
-      <StandHere at={point} />
       <dl className="facts">
         <div className="fact">
           <dt>{c.height}</dt>
@@ -86,7 +85,7 @@ function Here({ point, onClose }: { point: LngLat; onClose(): void }) {
               })}
             </dl>
           )}
-          {asked.some((l) => l.caveat) && <p className="muted small">{c.here.caveat}</p>}
+          {asked.some(isMisread) && <p className="muted small">{c.here.caveat}</p>}
         </div>
       )}
     </Sheet>

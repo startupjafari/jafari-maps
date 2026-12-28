@@ -1,4 +1,3 @@
-import { Note } from '@jafari/maps-ui';
 import { searchUi } from '../search/store';
 import { useWords } from './body';
 
@@ -7,7 +6,7 @@ export function SearchHints() {
   const c = useWords();
   return (
     <div className="section">
-      <p className="muted">{c.search.hint}</p>
+      <p className="muted small">{c.search.hint}</p>
       <ul className="examples">
         {c.search.examples.map((e) => (
           <li key={e}>
@@ -17,7 +16,6 @@ export function SearchHints() {
           </li>
         ))}
       </ul>
-      <Note>{c.search.iau}</Note>
     </div>
   );
 }

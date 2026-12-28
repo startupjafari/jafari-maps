@@ -9,13 +9,13 @@ import { hang, light } from './world';
 export const useSunShines = () => {
   const off = useNav((n) => n.even);
   const data = useShown().some((s) => isData(s.layer) && s.opacity > 0);
-  return { shines: !off && !data, data };
+  return !off && !data;
 };
 
 export function SunOnBody() {
   const map = useBodyMap();
   const sky = useSky();
-  const { shines } = useSunShines();
+  const shines = useSunShines();
   const key = JSON.stringify(sky);
   useEffect(() => light(map, shines ? (JSON.parse(key) as Sky) : null), [map, shines, key]);
   // The stars turn with the time given above, so they come with the call that takes it.

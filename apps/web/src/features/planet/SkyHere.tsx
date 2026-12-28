@@ -1,15 +1,15 @@
 import type { LngLat } from '@jafari/maps';
-import { Button, Note, Skeleton } from '@jafari/maps-ui';
-import { SunMoon } from 'lucide-react';
+import { Note, Skeleton } from '@jafari/maps-ui';
 import { useMemo } from 'react';
 import { useLang } from '../../i18n';
 import { date, num } from '../../i18n/plural';
 import { usePlace } from '../../lib/place';
-import { go } from '../../lib/nav';
+import { useNav } from '../../lib/nav';
 import { Failure } from '../search/SearchSheet';
 import { useBody, useWords } from './body';
 import { phaseName, phaseOf, skyAt, solarTime } from './geo';
 import { useSky } from './moment';
+import { More } from './More';
 import { AHEAD, EDGE, sunTimes } from './suntimes';
 
 export const clock = (hours: number) => {
@@ -27,7 +27,7 @@ export function NoSky() {
   return <Note>{ephemeris ? c.sky.beyond(date(lang, ephemeris.from), date(lang, ephemeris.to)) : c.sky.none}</Note>;
 }
 
-/** Day or night, the hour, and the Earth in the sky of a place. */
+/** Day or night, when it changes, and the Earth in the sky of a place. */
 export function SkyHere({ at }: { at: LngLat }) {
   const c = useWords();
   const lang = useLang();
@@ -38,6 +38,8 @@ export function SkyHere({ at }: { at: LngLat }) {
   const s = sun && skyAt(at, sun);
   const e = earth && skyAt(at, earth.position, earth.km ? (earth.km * 1000) / radius : Infinity);
   const phase = sun && earth && phaseOf(sun, earth.position);
+  // Only a link or Jafari Nano takes it away from now.
+  const chosen = useNav((n) => n.time !== null);
   const track = sky.data?.sun;
   const [lon, lat] = at;
   const next = useMemo(() => (track ? sunTimes(track, [lon, lat], moment) : null), [track, lon, lat, moment]);
@@ -50,27 +52,20 @@ export function SkyHere({ at }: { at: LngLat }) {
         <NoSky />
       ) : (
         <dl className="facts facts--flush">
-          <div className="fact">
-            <dt>{c.sky.moment}</dt>
-            <dd className="jm-num">{date(lang, moment, true)}</dd>
-          </div>
-          {s && sun && (
-            <>
-              <div className="fact">
-                <dt>{c.sky.sun}</dt>
-                <dd>
-                  {s.elevation > EDGE ? c.sky.day : c.sky.night}
-                  <span className="cap muted small jm-num">{s.elevation > 0 ? c.sky.above(deg(s.elevation), deg(Math.round(s.azimuth * 10) / 10 % 360)) : c.sky.below(deg(-s.elevation))}</span>
-                </dd>
-              </div>
-              <div className="fact">
-                <dt>{c.sky.solarTime}</dt>
-                <dd>
-                  <span className="jm-num">{clock(solarTime(at[0], sun))}</span>
-                  <span className="cap muted small">{c.sky.solarTimeHint}</span>
-                </dd>
-              </div>
-            </>
+          {chosen && (
+            <div className="fact">
+              <dt>{c.sky.moment}</dt>
+              <dd className="jm-num">{date(lang, moment, true)}</dd>
+            </div>
+          )}
+          {s && (
+            <div className="fact">
+              <dt>{c.sky.sun}</dt>
+              <dd>
+                {s.elevation > EDGE ? c.sky.day : c.sky.night}
+                <span className="cap muted small jm-num">{s.elevation > 0 ? c.sky.above(deg(s.elevation), deg(Math.round(s.azimuth * 10) / 10 % 360)) : c.sky.below(deg(-s.elevation))}</span>
+              </dd>
+            </div>
           )}
           {next &&
             [{ k: 'rise' as const, ms: next.rise }, { k: 'set' as const, ms: next.set }].sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity)).map(({ k, ms }) => (
@@ -88,27 +83,39 @@ export function SkyHere({ at }: { at: LngLat }) {
               </dd>
             </div>
           )}
-          {phase && (
-            <div className="fact">
-              <dt>{c.sky.phase}</dt>
-              <dd>
-                {c.sky.phases[phaseName(phase)]}
-                <span className="cap muted small jm-num">{c.sky.lit(num(lang, phase.lit * 100))}</span>
-              </dd>
-            </div>
-          )}
-          {sun && (
-            <div className="fact">
-              <dt>{c.sky.overhead}</dt>
-              <dd className="jm-num">{place(sun, 1)}</dd>
-            </div>
-          )}
         </dl>
       )}
-      {(s || e) && <p className="muted small">{c.sky.smooth}</p>}
-      <Button icon={SunMoon} onClick={() => go({ panel: 'view' })}>
-        {c.sky.change}
-      </Button>
+      {(s || e) && (
+        <More>
+          <p className="muted small">{c.sky.smooth}</p>
+          <dl className="facts facts--flush">
+            {sun && (
+              <div className="fact">
+                <dt>{c.sky.solarTime}</dt>
+                <dd>
+                  <span className="jm-num">{clock(solarTime(at[0], sun))}</span>
+                  <span className="cap muted small">{c.sky.solarTimeHint}</span>
+                </dd>
+              </div>
+            )}
+            {phase && (
+              <div className="fact">
+                <dt>{c.sky.phase}</dt>
+                <dd>
+                  {c.sky.phases[phaseName(phase)]}
+                  <span className="cap muted small jm-num">{c.sky.lit(num(lang, phase.lit * 100))}</span>
+                </dd>
+              </div>
+            )}
+            {sun && (
+              <div className="fact">
+                <dt>{c.sky.overhead}</dt>
+                <dd className="jm-num">{place(sun, 1)}</dd>
+              </div>
+            )}
+          </dl>
+        </More>
+      )}
     </div>
   );
 }

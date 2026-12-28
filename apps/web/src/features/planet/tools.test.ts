@@ -3,7 +3,6 @@ import { planetDict } from '../../i18n/planet';
 import { addPoint, crosses, ruler, setKind } from './ruler';
 import type { Landing } from './api';
 import { landingOf } from './record';
-import { corners } from './strip';
 
 describe('words of the bodies', () => {
   const keys = (o: object, at = ''): string[] => Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? keys(v, `${at}${k}.`) : [`${at}${k}`]));
@@ -30,18 +29,6 @@ describe('the ruler', () => {
     expect(ruler.get().points).toEqual([[5, 5]]);
     addPoint([NaN, 0]);
     expect(ruler.get().points).toHaveLength(1);
-  });
-});
-
-describe('the cut-out relief', () => {
-  const strip = { along: 3, across: 3, long: 1000, wide: 300, heights: [0, 100, 0, 50, null, 20, 0, 400, 0] };
-  it('fits its picture whichever way it is turned and leaves a gap where the height is unknown', () => {
-    for (const turn of [-180, -90, -28, 0, 45, 90])
-      for (const times of [1, 30]) {
-        const p = corners(strip, { width: 350, height: 220, turn, times });
-        expect(p[4]).toBeNull();
-        for (const q of p) if (q) expect(q[0] >= 0 && q[0] <= 350 && q[1] >= 0 && q[1] <= 220).toBe(true);
-      }
   });
 });
 

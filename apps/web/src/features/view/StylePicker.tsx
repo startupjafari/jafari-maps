@@ -1,6 +1,6 @@
 import type { MapStyle } from '@jafari/maps';
 import { Check, Monitor, Plane, Satellite, Ship } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useId } from 'react';
+import { useEffect, useId } from 'react';
 import { useLang, useT } from '../../i18n';
 import { flyersDict } from '../../i18n/flyers';
 import { shipsDict } from '../../i18n/ships';
@@ -12,6 +12,7 @@ import { chooseStyle, type Settings, STYLE_FACTS, useStyle, useWantedStyle } fro
 import { Fresh } from '../layers/Fresh';
 import { followCatalog, useCatalog } from '../layers/store';
 import { groundPictures } from './ground';
+import { Looks } from './Looks';
 import light from './previews/light.webp';
 import midnight from './previews/midnight.webp';
 import mono from './previews/mono.webp';
@@ -42,44 +43,14 @@ export function StylePicker() {
   const value = wanted === 'system' ? wanted : shown;
   const closed = (c: Choice) => c === 'satellite' && !pictures.length;
 
-  const keys = (e: KeyboardEvent<HTMLElement>) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    const open = CHOICES.filter((c) => !closed(c));
-    const next = open[(Math.max(0, open.indexOf(value)) + step + open.length) % open.length]!;
-    chooseStyle(next);
-    e.currentTarget.querySelector<HTMLElement>(`[data-style="${next}"]`)?.focus();
-  };
-  const item = (c: Choice) => ({
-    type: 'button' as const,
-    role: 'radio',
-    'data-style': c,
-    'aria-checked': c === value,
-    'aria-describedby': closed(c) ? why : undefined,
-    disabled: closed(c),
-    tabIndex: c === value ? 0 : -1,
-    onClick: () => chooseStyle(c),
-  });
-
   return (
     <>
-      <div role="radiogroup" aria-label={t.view.theme} className="styles" onKeyDown={keys}>
-        <button {...item('system')} className="style style--system">
-          <i aria-hidden>
-            <Monitor size={20} />
-          </i>
-          <span>{t.view.system}</span>
-          {value === 'system' && <Check size={16} aria-hidden />}
-        </button>
-        {MAP_STYLES.map((s) => (
-          <button key={s} {...item(s)} className="style">
-            <img src={PREVIEWS[s]} alt="" width={200} height={128} draggable={false} />
-            <span>{v.styles[s]}</span>
-            {s === value && <Check size={16} aria-hidden />}
-          </button>
-        ))}
-      </div>
+      <Looks
+        label={t.view.theme}
+        value={value}
+        onChange={(c) => chooseStyle(c as Choice)}
+        items={CHOICES.map((c) => (c === 'system' ? { id: c, label: t.view.system, icon: <Monitor size={20} /> } : { id: c, label: v.styles[c], picture: PREVIEWS[c], closed: closed(c) ? why : undefined }))}
+      />
       <SkySwitches />
       {STYLE_FACTS[shown].picture &&
         pictures.map((l) => (

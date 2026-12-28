@@ -18,12 +18,3 @@ export const putBase = (l: BodyLayer, all: readonly BodyLayer[]) => setAll({ [l.
 export const putOn = (l: BodyLayer) => setAll({ ...nav.get().bodyLayers, [l.id]: null });
 export const putAway = (id: string) => setAll(Object.fromEntries(Object.entries(nav.get().bodyLayers).filter(([x]) => x !== id)));
 export const setOpacity = (id: string, share: number) => setAll({ ...nav.get().bodyLayers, [id]: Math.round(share * 100) });
-/** One step nearer to the eye or farther from it; `over`: what lies over the base, from the lowest up. */
-export function lift(over: readonly string[], id: string, by: 1 | -1) {
-  const from = over.indexOf(id);
-  const other = over[from + by];
-  if (from < 0 || other === undefined) return;
-  const chosen = nav.get().bodyLayers;
-  const next = over.with(from, other).with(from + by, id);
-  setAll(Object.fromEntries([...Object.keys(chosen).filter((x) => !over.includes(x)), ...next].map((x) => [x, chosen[x] ?? null])));
-}

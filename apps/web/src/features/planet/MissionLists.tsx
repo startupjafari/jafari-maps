@@ -12,13 +12,13 @@ import { ToggleTile } from '../ToggleTile';
 import { type Landing, type Missions, type Orbit as Craft, type RoverTrack, say, type Unplaced as UnplacedSite, type Untracked } from './api';
 import { goTo, useBody, useWords, zoomOn } from './body';
 import { distance } from './geo';
-import { LandingFacts, Line } from './Landing';
+import { LandingFacts, LandingOrigin, Line } from './Landing';
 import { LayerRow } from './LayerRow';
 import { chosen, useMissions } from './missions';
+import { More } from './More';
 import { craftAt, since, until } from './ephemeris';
 import { useMoment } from './moment';
 import { SourceFact } from './Source';
-import { FlyThere } from './Stand';
 import { LANDINGS, orbitKey, TRACKS, turn } from './store';
 import { useAmount } from './words';
 
@@ -115,7 +115,9 @@ function Site({ site: l }: { site: Landing }) {
       <dl className="facts facts--flush">
         <LandingFacts site={l} />
       </dl>
-      <FlyThere at={l.position} zoom={12} />
+      <More>
+        <LandingOrigin site={l} />
+      </More>
     </Entry>
   );
 }
@@ -132,19 +134,23 @@ function Track({ track: x, mission }: { track: RoverTrack; mission: Landing | un
   const title = mission ? say(mission.names, lang, x.mission) : x.mission;
   return (
     <Entry id={x.id} title={x.eva === null ? title : c.missions.eva(title, x.eva)} sub={[say(x.kind, lang), x.drawn_m !== null && f.distance(x.drawn_m)].filter(Boolean).join(', ')} onOpen={show}>
-      {say(x.method, lang) && <p className="small">{say(x.method, lang)}</p>}
-      {say(x.note, lang) && <Note tone="warning">{say(x.note, lang)}</Note>}
-      <dl className="facts facts--flush">
-        <Line label={c.missions.drawn}>{x.drawn_m === null ? c.noData : f.length(x.drawn_m)}</Line>
-        <Line label={c.missions.exact}>
-          {x.accuracy_m === null ? c.missions.noAccuracy : amount(x.accuracy_m, 'm')}
-          {x.confidence && <span className="cap muted small">{c.sure[x.confidence]}</span>}
-        </Line>
-        <Line label={c.source}>
-          <SourceFact source={x.source} full />
-        </Line>
-      </dl>
-      <FlyThere at={middle} zoom={13} />
+      <p className="muted small wrap">
+        {c.source}: <SourceFact source={x.source} />
+      </p>
+      <More>
+        {say(x.method, lang) && <p className="small">{say(x.method, lang)}</p>}
+        {say(x.note, lang) && <p className="small">{say(x.note, lang)}</p>}
+        <dl className="facts facts--flush">
+          <Line label={c.missions.drawn}>{x.drawn_m === null ? c.noData : f.length(x.drawn_m)}</Line>
+          <Line label={c.missions.exact}>
+            {x.accuracy_m === null ? c.missions.noAccuracy : amount(x.accuracy_m, 'm')}
+            {x.confidence && <span className="cap muted small">{c.sure[x.confidence]}</span>}
+          </Line>
+          <Line label={c.source}>
+            <SourceFact source={x.source} full />
+          </Line>
+        </dl>
+      </More>
     </Entry>
   );
 }

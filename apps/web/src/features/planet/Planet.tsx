@@ -24,7 +24,6 @@ import './planet.css';
 const SHEETS = {
   object: lazy(() => import('./ObjectSheet')),
   here: lazy(() => import('./HereSheet')),
-  view: lazy(() => import('./ViewSheet')),
   layers: lazy(() => import('./LayersSheet')),
   places: lazy(() => import('../places/PlacesSheet')),
   weather: lazy(() => import('./WeatherSheet')),

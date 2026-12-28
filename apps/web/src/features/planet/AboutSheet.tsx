@@ -9,6 +9,8 @@ import { datasetName } from '../DatasetFacts';
 import { Sheet } from '../Sheet';
 import { say } from './api';
 import { useBody, useWords } from './body';
+import { LayerOrigin } from './LayerDetails';
+import { More } from './More';
 import { SourceFact } from './Source';
 import { useAmount } from './words';
 
@@ -34,17 +36,6 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
               <span className="cap muted small jm-num">{t.menu.version(dataset.version)}</span>
             </dd>
           </div>
-          <div className="fact">
-            <dt>{c.about.system}</dt>
-            <dd>
-              {body.crs ?? c.noData}
-              <span className="cap muted small">{c.bodies[id]?.system ?? c.about.sphere(amount(radius, 'm'))}</span>
-            </dd>
-          </div>
-          <div className="fact">
-            <dt>{c.about.heights}</dt>
-            <dd>{c.bodies[id]?.heights ?? c.heights}</dd>
-          </div>
         </dl>
       </div>
       <div className="section">
@@ -54,7 +45,7 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
             <div key={l.id} className="fact">
               <dt>{say(l.names, lang, l.id)}</dt>
               <dd>
-                <SourceFact source={l.source} full />
+                <SourceFact source={l.source} />
               </dd>
             </div>
           ))}
@@ -67,12 +58,34 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
             </div>
           ))}
         </dl>
+        <p className="muted small">{c.search.iau}</p>
+        <More>
+          <dl className="facts facts--flush">
+            <div className="fact">
+              <dt>{c.about.system}</dt>
+              <dd>
+                {body.crs ?? c.noData}
+                <span className="cap muted small">{c.bodies[id]?.system ?? c.about.sphere(amount(radius, 'm'))}</span>
+              </dd>
+            </div>
+            <div className="fact">
+              <dt>{c.about.heights}</dt>
+              <dd>{c.bodies[id]?.heights ?? c.heights}</dd>
+            </div>
+          </dl>
+          {layers.map((l) => (
+            <section key={l.id} className="stack stack--tight">
+              <h4>{say(l.names, lang, l.id)}</h4>
+              <LayerOrigin layer={l} />
+            </section>
+          ))}
+        </More>
       </div>
       <StarCredit />
       <div className="section">
         <h3>{phone ? t.here.title : t.menu.keyboard}</h3>
         {!phone && <Keys />}
-        <p className="muted small">{phone ? c.about.touch : c.about.keys}</p>
+        <p className="muted small">{phone ? c.about.touch : `${t.here.title}: ${c.about.touch.toLowerCase()}`}</p>
       </div>
       <div className="section">
         <Switch label={t.menu.recent} hint={t.menu.recentHint} checked={recent} onChange={(on) => settings.set({ recent: on })} />
