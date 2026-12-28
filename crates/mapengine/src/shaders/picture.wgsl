@@ -4,6 +4,9 @@
 
 struct Reach {
     at: vec2f,
+    // Where its corner stands: far enough beyond the pole that the ring of the corners there leaves no hole for a
+    // sample. Not further: the software driver of Mesa crashes on sheets that end in a perfect point.
+    far: vec2f,
     // The colour of a pole and how much of it is there.
     pole: vec4f,
     cap: f32,
@@ -12,14 +15,13 @@ struct Reach {
 fn reach(p: vec2f) -> Reach {
     var at = draw.offset + p * draw.scale;
     if draw.poles[0].x < 0.0 || g.globe.x <= 0.0 {
-        return Reach(at, vec4f(0.0), 0.0);
+        return Reach(at, at, vec4f(0.0), 0.0);
     }
     // The last row of the grid ends at the pole instead of at 85 degrees.
     let y = g.globe.w + at.y / g.globe.z;
     let end = step(1.0 - 2e-6, y) - step(y, 2e-6);
-    // So far that the ring of its corners there is a point: one world further it still leaves a hole for a sample.
-    at.y += end * 4.0 * g.globe.z;
-    return Reach(at, select(draw.poles[1], draw.poles[0], y < 0.5), abs(end));
+    at.y += end * g.globe.z;
+    return Reach(at, at + vec2f(0.0, end * g.globe.z), select(draw.poles[1], draw.poles[0], y < 0.5), abs(end));
 }
 
 struct PictureOut {
@@ -38,7 +40,7 @@ fn vs_picture(@location(0) pos: vec4i) -> PictureOut {
     // The grid may be cut at the bounds of the layer without a seam.
     let p = clamp(vec2f(pos.xy), draw.clip.xy, draw.clip.zw);
     let on = reach(p);
-    let at = place(on.at, 0.0);
+    let at = place(on.far, 0.0);
     return PictureOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing),
         vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, on.pole, on.cap, on.at);
 }
@@ -71,7 +73,7 @@ struct LightsOut {
 fn vs_lights(@location(0) pos: vec4i) -> LightsOut {
     let p = clamp(vec2f(pos.xy), draw.clip.xy, draw.clip.zw);
     let on = reach(p);
-    let at = place(on.at, 0.0);
+    let at = place(on.far, 0.0);
     return LightsOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing),
         vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, on.at, on.pole, on.cap);
 }
