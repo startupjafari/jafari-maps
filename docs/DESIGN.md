@@ -516,7 +516,7 @@ GeoJSON, GPX и KML разбирает `apps/web/src/lib/geofiles.ts`. Форм�
 Все казахские тексты написаны не носителем языка, их должен вычитать носитель. Прежде всего — слова, для которых есть
 несколько принятых вариантов: «парақ» (лист), «қабат» (слой), «таңдаулы» (избранное), «жинақ» (набор данных),
 «айналып өту» (избегать), «маневрлер» (манёвры), «мөлдір еместігі» (непрозрачность). Правки вносят в `i18n/kk.ts`,
-`i18n/admin.kk.ts` (разделы `admin.sources` и `admin.updates`, в таблицу ниже не входят), `i18n/view.ts`, `i18n/atmosphere.ts`, `i18n/weather.ts`, `i18n/analytics.ts`, `i18n/hub.ts`, `i18n/satellite.ts`, `i18n/pictures.ts`, `i18n/command.ts`, `i18n/profile.ts`, `i18n/buildings.ts` (тоже не входят) и
+`i18n/admin.kk.ts` (разделы `admin.sources` и `admin.updates`, в таблицу ниже не входят), `i18n/view.ts`, `i18n/atmosphere.ts`, `i18n/weather.ts`, `i18n/analytics.ts`, `i18n/hub.ts`, `i18n/satellite.ts`, `i18n/pictures.ts`, `i18n/command.ts`, `i18n/profile.ts`, `i18n/buildings.ts`, `i18n/planet.ts`, `i18n/bodies.ts` (тоже не входят) и
 `i18n/classes.ts`; числа в примерах подставлены для чтения.
 
 ### Интерфейс
