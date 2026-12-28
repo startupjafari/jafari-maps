@@ -136,8 +136,12 @@ export function halves(b: Bounds): Bounds[] {
   return e > 180 ? [[w, s, 180, n], [-180, s, e - 360, n]] : [[w, s, e, n]];
 }
 
+/** The edge of the Mercator square. The engine counts the scale beyond it as on it. */
+const EDGE = 85.0511287798066;
+const inSquare = (lat: number) => Math.max(-EDGE, Math.min(EDGE, lat));
+
 /** Metres in one CSS pixel: a 512 px tile spans the world at zoom 0. */
-export const metresPerPixel = (lat: number, zoom: number) => (Math.cos(lat * rad) * 2 * Math.PI * A) / (512 * 2 ** zoom);
+export const metresPerPixel = (lat: number, zoom: number) => (Math.cos(inSquare(lat) * rad) * 2 * Math.PI * A) / (512 * 2 ** zoom);
 
 /** The longest 1-2-5 length that fits into `max` pixels. */
 export function scaleBar(lat: number, zoom: number, max: number): { metres: number; px: number } {
@@ -163,6 +167,8 @@ export function parseCoords(text: string): LngLat | null {
 
 /** The camera centre that puts `p` at `[dx, dy]` px from the middle of the map (Mercator, map turned by `bearing`). */
 export function centreFor(p: LngLat, zoom: number, bearing: number, [dx, dy]: readonly [number, number]): LngLat {
+  // Around a pole the map is no Mercator, and a shift counted in it would go astray.
+  if (Math.abs(p[1]) > EDGE) return p;
   const world = 512 * 2 ** zoom;
   const a = (bearing * Math.PI) / 180;
   const x = (p[0] + 180) / 360 - (dx * Math.cos(a) - dy * Math.sin(a)) / world;
@@ -172,7 +178,7 @@ export function centreFor(p: LngLat, zoom: number, bearing: number, [dx, dy]: re
 
 /** The zoom at which the box, seen on a map turned by `bearing`, is as large as this many pixels: `View::fit` of the engine. */
 export function zoomFor([w, s, e, n]: Bounds, width: number, height: number, bearing = 0): number {
-  const y = (lat: number) => Math.asinh(Math.tan(lat * rad)) / (2 * Math.PI);
+  const y = (lat: number) => Math.asinh(Math.tan(inSquare(lat) * rad)) / (2 * Math.PI);
   const [bx, by] = [(e - w) / 360, y(n) - y(s)];
   const [sin, cos] = [Math.abs(Math.sin(bearing * rad)), Math.abs(Math.cos(bearing * rad))];
   return Math.log2(Math.min(Math.max(32, width) / (bx * cos + by * sin), Math.max(32, height) / (bx * sin + by * cos)) / 512);

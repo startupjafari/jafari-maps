@@ -101,6 +101,9 @@ export const VEHICLE_MAX = { height: 20, width: 20, length: 200, weight: 600, ax
 export type Size = keyof typeof VEHICLE_MAX;
 export const SIZES = Object.keys(VEHICLE_MAX) as Size[];
 
+/** At a pole of the Earth the same globe has a smaller zoom than anywhere else; the engine keeps the exact limit of every latitude. */
+const LEAST_ZOOM = -3.6;
+
 export const EMPTY: Nav = {
   body: null,
   bodyLayers: {},
@@ -230,7 +233,7 @@ export function parse(hash: string): Nav {
     if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180)
       nav.camera = {
         center: [lon, lat],
-        zoom: Math.min(22, Math.max(0, zoom)),
+        zoom: Math.min(22, Math.max(p.get('body') && p.get('body') !== 'earth' ? 0 : LEAST_ZOOM, zoom)),
         bearing: ((bearing % 360) + 360) % 360,
         // Without air one can look along the ground; the engine keeps its own limit for every zoom.
         pitch: Math.min(p.get('body') ? 88 : 70, Math.max(0, pitch)),
