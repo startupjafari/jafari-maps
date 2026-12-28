@@ -75,7 +75,7 @@ async function whole(page: Page, name: string) {
 
 /** The middle of the other world in the sky, where the map has drawn it. */
 async function ball(page: Page): Promise<[number, number]> {
-  await expect(page.locator('.next')).toBeVisible();
+  await expect(page.locator('#next-world')).toBeVisible();
   const r = (await page.locator('#next-world').boundingBox())!;
   return [r.x + r.width / 2, r.y + r.height / 2];
 }
@@ -134,7 +134,7 @@ test('one search for both worlds', async ({ page }) => {
   await expect(page.locator('#map canvas').first()).toBeVisible();
   const field = page.locator('#search-input');
   // Close to the ground there is no ball: the search takes there.
-  await expect(page.locator('.next')).toBeHidden();
+  await expect(page.locator('#next-world')).toBeHidden();
   await field.fill('тихо');
   const rows = sheet(page).getByRole('option');
   await expect(rows).toHaveCount(2);
