@@ -6,6 +6,7 @@
 //!          [earth=LNG,LAT,DEGREES,PHASE,METRES] (on the sky)
 //!          [stars=FILE] [time=SECONDS] [fly=METRES,K] (5 degrees to the bearing)
 //!          [radius=1737400] [frames=N] (draws N more frames, tells the time)
+//!          [turn=0.2] [pan=0] (degrees a frame of these)
 //!
 //! The directory has `terrain.jgf` and, for the poles, `terrain-north.jgf` and
 //! `terrain-south.jgf`, and the same files of `tiles` for the names. Pictures
@@ -147,15 +148,7 @@ fn main() {
         None => e.jump_to(at),
     }
 
-    let mut frames = 0;
-    loop {
-        b.frame(100.0);
-        frames += 1;
-        if let Some(k) = fly {
-            b.engine.fly_over(&way, k);
-            b.engine.rest();
-        }
-        assert!(frames < 400, "the map never settles");
+    let load = |b: &mut Bench| {
         let all: Vec<Frame> = b.engine.frames().collect();
         for f in all {
             b.engine.within(f, |e| {
@@ -178,6 +171,17 @@ fn main() {
                 }
             });
         }
+    };
+    let mut frames = 0;
+    loop {
+        b.frame(100.0);
+        frames += 1;
+        if let Some(k) = fly {
+            b.engine.fly_over(&way, k);
+            b.engine.rest();
+        }
+        assert!(frames < 400, "the map never settles");
+        load(&mut b);
         if b.engine.idle() || fly.is_some() && b.engine.complete() && frames > 60 {
             break;
         }
@@ -188,10 +192,12 @@ fn main() {
         let start = std::time::Instant::now();
         for i in 0..more {
             let mut p = at;
-            p.bearing += f64::from(i) * 0.2;
+            p.bearing += f64::from(i) * number("turn", 0.2);
+            p.lng += f64::from(i) * number("pan", 0.0);
             b.engine.jump_to(p);
             b.frame(16.0);
             b.finish();
+            load(&mut b);
         }
         let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(more);
         println!("{ms:.1} ms a frame in motion");

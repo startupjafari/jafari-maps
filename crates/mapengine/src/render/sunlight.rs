@@ -31,7 +31,7 @@ pub struct Shadows<'a> {
     pub key: u64,
     /// Axes that everything above is in.
     pub frame: u8,
-    /// The camera moves: the work is spread over a few frames.
+    /// The camera moves: what is begun is finished first.
     pub moving: bool,
 }
 
@@ -42,8 +42,9 @@ pub struct High<'a> {
     pub around: f64,
 }
 
-/// Texels that the passes of one frame may fill while the camera moves.
-const SHARE: u64 = 3 << 20;
+/// Texels that the passes of one frame may fill when there are shadows to look
+/// at meanwhile.
+const SHARE: u64 = 1 << 20;
 
 /// The Sun may go so far, radians, before old shadows are worse than none.
 const OLD: f64 = 0.03;
@@ -323,9 +324,16 @@ fn numbers(view: &View, sun: Sun, n: &Net, side: u32, radius: f64) -> Night {
     let part = n.size.map(|s| f64::from(s) / f64::from(side));
     let scale = n.step.map(|s| 1.0 / (s * f64::from(side)));
     let q = |v: [f64; 4]| v.map(|v| v as f32);
+    let pixel = view.meters_per_pixel() / view.viewport.ratio / radius;
+    let coarse = n.step.iter().any(|s| *s > pixel * 0.7);
     Night {
         net: q([at[0], at[1], scale[0], scale[1]]),
-        span: q([part[0], part[1], f64::from(u8::from(n.round)), 1.0]),
+        span: q([
+            part[0],
+            part[1],
+            f64::from(u8::from(n.round)),
+            if coarse { 2.0 } else { 1.0 },
+        ]),
         bake: q([n.from[0], n.step[0], radius, f64::from(side)]),
         wide: [0.0; 4],
     }
@@ -540,8 +548,8 @@ impl Renderer {
         }
         // While the map moves, what is on its way is finished first: otherwise
         // nothing ever would be.
-        let spread = w.moving && s.ready.is_some();
-        let on_its_way = |j: &Job| j.key == w.key || spread && !old(j);
+        let spread = s.ready.is_some();
+        let on_its_way = |j: &Job| j.key == w.key || spread && w.moving && !old(j);
         if !s.job.as_ref().is_some_and(on_its_way) {
             let sides = [(w.side, true), (w.wide_side, w.nets.wide.is_some())];
             for (b, (side, needed)) in s.benches.iter_mut().zip(sides) {

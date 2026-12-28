@@ -11,6 +11,7 @@ use crate::cover::Placement;
 use crate::sun::Sun;
 use geocore::TileId;
 use geoformat::raster::CELLS;
+use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Nearer to the subsolar point shadows would need cliffs steeper than 70
@@ -163,7 +164,7 @@ pub struct Nets {
 }
 
 /// What a net depends on besides the view.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     /// Most texels along a side.
     pub side: u32,
@@ -199,11 +200,15 @@ fn net(lo: [f64; 2], hi: [f64; 2], round: bool, side: u32, finest: f64) -> Net {
 impl Nets {
     pub(crate) fn new(view: &View, sun: Sun, l: &Limits) -> Option<Self> {
         let axis = Axis::new(sun);
+        Self::over(view, sun, l, seen(view, &axis)?)
+    }
+
+    fn over(view: &View, sun: Sun, l: &Limits, s: Seen) -> Option<Self> {
+        let axis = Axis::new(sun);
         // With the Sun overhead nothing tells the way around it.
         if dot(axis.sun, view.upright()) > 1.0 - 1e-10 {
             return None;
         }
-        let s = seen(view, &axis)?;
         let cos = view.cos_lat.max(0.1);
         // Half a cell of the heights: more is not there.
         let finest = TAU * cos / CELLS as f64 / f64::from(1u32 << l.zoom) / 2.0;
@@ -255,16 +260,16 @@ impl Nets {
                 return false;
             }
         }
-        Self::new(view, sun, l)
+        Self::over(view, sun, l, s)
             .is_none_or(|n| (0..2).all(|i| self.near.step[i] <= n.near.step[i] * COARSE))
     }
 }
 
 /// Tiles of the heights under a net, about as fine as it is.
-pub(crate) fn tiles(view: &View, sun: Sun, n: &Net, last: u8) -> Vec<Placement> {
+pub(crate) fn tiles(sun: Sun, n: &Net, last: u8) -> Vec<TileId> {
     const EVERY: u32 = 24;
     let axis = Axis::new(sun);
-    let mut out: Vec<Placement> = Vec::new();
+    let mut out = HashSet::new();
     let mut spots = Vec::new();
     let count = n.size.map(|s| s.div_ceil(EVERY).max(2));
     for j in 0..=count[1] {
@@ -293,11 +298,10 @@ pub(crate) fn tiles(view: &View, sun: Sun, n: &Net, last: u8) -> Vec<Placement> 
             x: part(w.x.rem_euclid(1.0)),
             y: part(w.y),
         };
-        let p = nearest(view, id);
-        if !out.contains(&p) {
-            out.push(p);
-        }
+        out.insert(id);
     }
+    let mut out: Vec<TileId> = out.into_iter().collect();
+    out.sort_unstable();
     out
 }
 
@@ -310,17 +314,28 @@ pub(crate) fn nearest(view: &View, id: TileId) -> Placement {
     }
 }
 
-/// Angle around the axis from the centre of the map to the middle of a tile, as
-/// the shader counts it.
-pub(crate) fn around(view: &View, sun: Sun, id: TileId) -> f64 {
-    let n = f64::from(1u32 << id.z);
-    let w = World {
-        x: (f64::from(id.x) + 0.5) / n,
-        y: (f64::from(id.y) + 0.5) / n,
-    };
-    let axis = Axis::new(sun);
-    let to = Sun::from(w).globe();
-    turn(axis.polar(view.upright())[1], axis.polar(to)[1])
+/// Angles around the axis from the centre of the map to the middles of tiles, as
+/// the shader counts them.
+pub(crate) struct Around {
+    axis: Axis,
+    centre: f64,
+}
+
+impl Around {
+    pub(crate) fn new(view: &View, sun: Sun) -> Self {
+        let axis = Axis::new(sun);
+        let centre = axis.polar(view.upright())[1];
+        Self { axis, centre }
+    }
+
+    pub(crate) fn of(&self, id: TileId) -> f64 {
+        let n = f64::from(1u32 << id.z);
+        let w = World {
+            x: (f64::from(id.x) + 0.5) / n,
+            y: (f64::from(id.y) + 0.5) / n,
+        };
+        turn(self.centre, self.axis.polar(Sun::from(w).globe())[1])
+    }
 }
 
 #[cfg(test)]
@@ -393,12 +408,12 @@ mod tests {
         let sun = Sun { lng: 0.0, lat: 0.0 };
         let v = view(80.0, 20.0, 6.0);
         let n = Nets::new(&v, sun, &LIMITS).unwrap().near;
-        let list = tiles(&v, sun, &n, 7);
+        let list = tiles(sun, &n, 7);
         assert!((1..64).contains(&list.len()), "{}", list.len());
         let c = v.camera.center;
         assert!(list.iter().any(|p| {
-            let k = f64::from(1u32 << p.id.z);
-            (c.x * k) as u32 == p.id.x && (c.y * k) as u32 == p.id.y
+            let k = f64::from(1u32 << p.z);
+            (c.x * k) as u32 == p.x && (c.y * k) as u32 == p.y
         }));
     }
 }

@@ -193,8 +193,12 @@ impl Seen {
         let edge = f64::from(widest.fold(0.0, f32::max)) / 2.0 + 16.0;
         // A high roof hides or shows far behind its foot on a tilted map.
         let lean = 6.0 * f64::from(growth) / view.meters_per_pixel();
-        let ground =
-            |of: &[(Piece, &GpuTile)]| of.iter().map(|p| sight.cells(&p.0, edge)).collect();
+        // Most tiles of a body have nothing but names.
+        let cells = |(p, t): &(Piece, &GpuTile)| {
+            let empty = t.fills.is_none() && t.lines.is_none() && t.mesh.is_none();
+            if empty { 0 } else { sight.cells(p, edge) }
+        };
+        let ground = |of: &[(Piece, &GpuTile)]| of.iter().map(cells).collect();
         Self {
             ground: ground(pieces),
             solid: pieces

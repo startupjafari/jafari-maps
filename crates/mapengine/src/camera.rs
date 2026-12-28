@@ -14,6 +14,8 @@ pub const TILE_SIZE: f64 = 512.0;
 pub const MIN_ZOOM: f64 = 0.0;
 pub const MAX_ZOOM: f64 = 22.0;
 pub const MAX_PITCH: f64 = 70.0;
+/// Points along a side in [`View::bend_net`].
+pub(crate) const NET: usize = 5;
 /// The same where the camera stands on another body, and the zooms between which
 /// it comes to that.
 const STANDING_PITCH: f64 = 88.0;
@@ -814,6 +816,31 @@ impl View {
         let e = self.eye();
         let facing = (0..3).map(|i| normal[i] * (e[i] - out[i])).sum::<f64>();
         (out, facing)
+    }
+
+    /// Places of a net of [`NET`] points along each side of a tile as
+    /// [`View::bend`] puts them on the globe, and the cosine of the latitude of
+    /// every row.
+    pub(crate) fn bend_net(&self, o: [f64; 2], side: f64) -> ([[f64; 3]; NET * NET], [f64; NET]) {
+        let on = |k: usize, i: usize| o[k] + side * i as f64 / (NET - 1) as f64;
+        let lon: [_; NET] = std::array::from_fn(|i| (on(0, i) / self.world_size * TAU).sin_cos());
+        let lat: [_; NET] = std::array::from_fn(|j| {
+            let t = PI * (1.0 - 2.0 * (self.camera.center.y + on(1, j) / self.world_size));
+            (t.tanh(), 1.0 / t.cosh())
+        });
+        let r = self.radius;
+        let net = std::array::from_fn(|k| {
+            let (i, j) = (k % NET, k / NET);
+            let ((sin_lon, cos_lon), (sin, cos)) = (lon[i], lat[j]);
+            let s = [
+                r * cos * sin_lon,
+                -r * (self.cos_lat * sin - self.sin_lat * cos * cos_lon),
+                r * (self.sin_lat * sin + self.cos_lat * cos * cos_lon) - r,
+            ];
+            let q = [on(0, i), on(1, j), 0.0];
+            [0, 1, 2].map(|i| q[i] + (s[i] - q[i]) * self.globe)
+        });
+        (net, lat.map(|l| l.1))
     }
 
     /// Eye position in local space.

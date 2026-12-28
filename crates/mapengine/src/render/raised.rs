@@ -11,6 +11,8 @@ use crate::effects::{Effects, Stage};
 use crate::picture::Side;
 use crate::terrain::{RIM, SLOPE_SIDE, Slope, Terrain};
 use geoformat::raster::{CELLS, SAMPLES};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 pub(super) const SLICES: usize = 4;
 
@@ -346,7 +348,12 @@ impl Renderer {
             ))],
             ..Default::default()
         });
-        let shown = |p: Placement| s.touches(f.view, p);
+        // Every layer asks for the same tiles.
+        let known = RefCell::new(HashMap::new());
+        let shown = |p: Placement| {
+            let mut known = known.borrow_mut();
+            *known.entry(p).or_insert_with(|| s.touches(f.view, p))
+        };
         let onto = Onto {
             group: &r.groups[i],
             shown: &shown,

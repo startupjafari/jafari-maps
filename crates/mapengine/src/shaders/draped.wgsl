@@ -18,11 +18,37 @@ struct DrapedOut {
     @location(1) depth: f32,
 }
 
+// Height of a corner of the grid. On an edge with a tile of larger cells it lies on their side: else there would be a crack
+// between the two, and mountains are high here. `draw.bounds`: how many times larger they are at the left, upper, right and
+// lower edge.
+fn stitched(p: vec2f) -> f32 {
+    var cell = 0.0;
+    var along = vec2f(0.0);
+    if p.x <= 0.0 || p.x >= 4096.0 {
+        cell = select(draw.bounds.z, draw.bounds.x, p.x <= 0.0) * 64.0;
+        along = vec2f(0.0, 1.0);
+    }
+    if p.y <= 0.0 || p.y >= 4096.0 {
+        let other = select(draw.bounds.w, draw.bounds.y, p.y <= 0.0) * 64.0;
+        if other > cell {
+            cell = other;
+            along = vec2f(1.0, 0.0);
+        }
+    }
+    if cell <= 64.0 {
+        return ground(draw.relief.xy + p * draw.relief.z);
+    }
+    let at = dot(p, along) / cell;
+    let a = p + along * (floor(at) * cell - dot(p, along));
+    let b = p + along * (min(ceil(at) * cell, 4096.0) - dot(p, along));
+    return mix(ground(draw.relief.xy + a * draw.relief.z), ground(draw.relief.xy + b * draw.relief.z), fract(at));
+}
+
 @vertex
 fn vs_draped(@location(0) pos: vec4i) -> DrapedOut {
     let p = vec2f(pos.xy);
     let at = draw.offset + p * draw.scale;
-    let h = (ground(draw.relief.xy + p * draw.relief.z) - g.relief.x) * g.relief.y;
+    let h = (stitched(p) - g.relief.x) * g.relief.y;
     let up = h - f32(pos.z) * abs(draw.relief.w);
     let clip = place(at, up).clip;
     if g.globe.x > 0.0 {

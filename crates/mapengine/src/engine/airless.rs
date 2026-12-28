@@ -11,6 +11,7 @@ use crate::relief::{Slot, Store};
 use crate::render::{High, ROOM, Shadows, Sunlight};
 use crate::shade::{self, Limits, Nets};
 use crate::sun::Sun;
+use geocore::TileId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Mountains are looked for up to a whole number of these over the valleys,
@@ -21,6 +22,10 @@ const FLOOR: f64 = 2000.0;
 pub(super) struct Airless {
     pub(super) shadows: bool,
     nets: Option<Nets>,
+    /// Tiles of the heights under both of them.
+    under: [Vec<TileId>; 2],
+    /// The view they were last compared with.
+    compared: Option<(Camera, Limits)>,
     /// Camera and Sun of the last frame.
     last: Option<(Camera, Option<Sun>)>,
     /// The picture changes by itself or by a hand; a little longer than that.
@@ -112,24 +117,32 @@ impl Engine {
                 hi = hi.max(f64::from(h.tile.range[1]));
             }
         }
+        // Half as fine in motion: a quarter of the work.
         let (side, wide_side) = Self::sides(self.profile);
+        let side = if self.airless.moving { side / 2 } else { side };
         let limits = Limits {
             side,
             wide_side,
             range: ((hi - lo) / FLOOR).ceil().max(1.0) * FLOOR / radius,
             zoom: store.data.max_zoom,
         };
-        let kept = self.airless.nets.filter(|n| n.serve(view, sun, &limits));
-        self.airless.nets = kept.or_else(|| Nets::new(view, sun, &limits));
-        let Some(nets) = &self.airless.nets else {
+        let now = Some((view.camera, limits));
+        let same = self.airless.compared == now;
+        self.airless.compared = now;
+        let kept =
+            (self.airless.nets).filter(|n| same && n.sun == sun || n.serve(view, sun, &limits));
+        if kept.is_none() {
+            self.airless.nets = Nets::new(view, sun, &limits);
+            let nets = self.airless.nets.as_ref();
+            let nets = [nets.map(|n| &n.near), nets.and_then(|n| n.wide.as_ref())];
+            self.airless.under =
+                nets.map(|n| n.map_or(Vec::new(), |n| shade::tiles(sun, n, limits.zoom)));
+        }
+        if self.airless.nets.is_none() {
             return;
-        };
-        let near = [Some(&nets.near), nets.wide.as_ref()];
-        let places: Vec<_> = near
-            .into_iter()
-            .flatten()
-            .flat_map(|n| shade::tiles(view, sun, n, limits.zoom))
-            .collect();
+        }
+        let under = self.airless.under.iter().flatten();
+        let places: Vec<_> = under.map(|id| shade::nearest(view, *id)).collect();
         for id in store.wanted(&places) {
             if !self.terrain_wanted.contains(&id) {
                 self.terrain_wanted.push(id);
@@ -206,20 +219,21 @@ impl Airless {
         let shadows = self.nets.as_ref().zip(store);
         let shadows = shadows.map(|(nets, store)| {
             let mut h = DefaultHasher::new();
-            let mut list = |n| -> Vec<High> {
-                let places = shade::tiles(view, nets.sun, n, store.data.max_zoom);
-                let one = |p| {
+            let around = shade::Around::new(view, nets.sun);
+            let mut list = |ids: &[TileId]| -> Vec<High> {
+                let one = |id: &TileId| {
+                    let p = shade::nearest(view, *id);
                     let plot = store.plot(p);
                     (p.id, store.source(p.id)).hash(&mut h);
                     High {
-                        around: shade::around(view, nets.sun, p.id),
+                        around: around.of(p.id),
                         plot,
                     }
                 };
-                places.into_iter().map(one).collect()
+                ids.iter().map(one).collect()
             };
-            let near = list(&nets.near);
-            let wide = nets.wide.as_ref().map_or(Vec::new(), &mut list);
+            let near = list(&self.under[0]);
+            let wide = list(&self.under[1]);
             for n in [Some(&nets.near), nets.wide.as_ref()].into_iter().flatten() {
                 n.from.map(f64::to_bits).hash(&mut h);
                 n.step.map(f64::to_bits).hash(&mut h);

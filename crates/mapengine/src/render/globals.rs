@@ -2,7 +2,7 @@
 
 use super::raised::SLICES;
 use super::{Frame, Plot, Renderer};
-use crate::cover::{Placement, local_rect};
+use crate::cover::{Placement, axis_part, local_rect};
 use crate::style::{self, SCENE, Surface, Theme, rgb};
 use crate::sun::TWILIGHT;
 use bytemuck::{Pod, Zeroable};
@@ -201,14 +201,36 @@ impl Renderer {
         }));
         if let Some(r) = relief {
             slots.extend(r.contours.iter().map(|(p, _)| data(p.place, p.clip, None)));
-            let whole = [0.0, 0.0, 4096.0, 4096.0];
-            slots.extend(r.plots.iter().map(|p| data(p.place, whole, Some(p))));
+            let whole = |p: &Plot| match f.caps {
+                true => axis_part(p.place.id),
+                false => [0.0, 0.0, 4096.0, 4096.0],
+            };
+            let first = slots.len();
+            slots.extend(r.plots.iter().map(|p| data(p.place, whole(p), Some(p))));
+            if f.raised() && f.view.exact() {
+                let coarser = super::draped::coarser(&r.plots);
+                for (s, c) in slots[first..].iter_mut().zip(coarser) {
+                    s.bounds = c;
+                }
+            }
         }
         slots.extend(f.sheets.iter().map(|s| {
             let [x, y, share] = s.window;
             DrawData {
                 opacity: s.opacity,
                 relief: [x, y, share, 1.0 / s.edge],
+                clip: match f.caps {
+                    true => {
+                        let (a, b) = (s.clip, axis_part(s.place.id));
+                        [
+                            a[0].max(b[0]),
+                            a[1].max(b[1]),
+                            a[2].min(b[2]),
+                            a[3].min(b[3]),
+                        ]
+                    }
+                    false => s.clip,
+                },
                 bounds: s.bounds,
                 poles: s.poles.unwrap_or(NO_POLES),
                 ..data(s.place, s.clip, None)
