@@ -3,7 +3,7 @@
 
 use crate::camera::{View, World};
 use crate::cover::{Coverage, Placement, base, cover, local_rect};
-use crate::render::{GpuPicture, Sheet};
+use crate::render::{GpuPicture, Renderer, Sheet};
 use crate::sun::Sun;
 use geocore::TileId;
 use geocore::mercator::MAX_ZOOM;
@@ -68,6 +68,15 @@ struct Layer {
     wanted: Vec<TileId>,
     /// Of [`BASE`], still to come. The view does not wait for them.
     ahead: Vec<TileId>,
+}
+
+/// A tile that lends its edge to one beside it.
+struct Lent<'a> {
+    source: TileId,
+    gpu: &'a GpuPicture,
+    /// Corner of the place beside, in units of that place, and its share.
+    part: [f64; 2],
+    share: f64,
 }
 
 /// Part of a loaded tile and the place it covers.
@@ -143,6 +152,44 @@ impl Layer {
     /// waits for its turn, almost transparent, loads what the view needs.
     fn based(&self) -> bool {
         self.picture.opacity * self.share > 0.01 && self.picture.at(0.0) > 0.0
+    }
+
+    /// What is seen on the other side of an edge or a corner of a tile: the
+    /// neighbour there, or a coarser tile that stands in for it.
+    fn beside(&self, own: TileId, to: [i32; 2], round: bool) -> Option<Lent<'_>> {
+        let n = 1i64 << own.z;
+        let [x, y] = [
+            i64::from(own.x) + i64::from(to[0]),
+            i64::from(own.y) + i64::from(to[1]),
+        ];
+        let x = if round { x.rem_euclid(n) } else { x };
+        if to == [0, 0] || !(0..n).contains(&x) || !(0..n).contains(&y) {
+            return None;
+        }
+        let id = TileId {
+            z: own.z,
+            x: x as u32,
+            y: y as u32,
+        };
+        for k in 0..=own.z - self.picture.data.min_zoom.min(own.z) {
+            let source = up(id, k);
+            match self.tiles.get(&source) {
+                // One that lies under both has no edge here.
+                Some(Slot::Ready { .. }) if k > 0 && source == up(own, k) => return None,
+                Some(Slot::Ready { gpu, .. }) => {
+                    let m = (1u32 << k) - 1;
+                    return Some(Lent {
+                        source,
+                        gpu,
+                        part: [f64::from(id.x & m), f64::from(id.y & m)],
+                        share: 1.0 / f64::from(1u32 << k),
+                    });
+                }
+                Some(Slot::Empty) if self.shallow(source) => return None,
+                _ => {}
+            }
+        }
+        None
     }
 
     fn ready(&self, id: TileId) -> bool {
@@ -333,6 +380,51 @@ impl Pictures {
         }
     }
 
+    /// Whether a tile is one of the deepest, which are drawn larger than they
+    /// are when the map comes nearer.
+    pub fn stretched(&self, id: &str, tile: TileId) -> bool {
+        let layer = self.layers.iter().find(|l| l.id == id);
+        layer.is_some_and(|l| tile.z >= l.picture.data.max_zoom)
+    }
+
+    /// Makes the rims anew that a tile which has just come is a part of: its
+    /// own one and those around it. Without them the filter ends at the edge of
+    /// a tile, and a stretched picture shows a line there. `round`: the world
+    /// goes on from its right edge to the left one.
+    pub fn join(&self, id: &str, tile: TileId, round: bool, renderer: &Renderer) {
+        let Some(l) = self.layers.iter().find(|l| l.id == id) else {
+            return;
+        };
+        for (own, slot) in &l.tiles {
+            let Slot::Ready { gpu, .. } = slot else {
+                continue;
+            };
+            if !gpu.has_rim() || own.z < tile.z {
+                continue;
+            }
+            let from: [[_; 3]; 3] = std::array::from_fn(|j| {
+                std::array::from_fn(|i| l.beside(*own, [i as i32 - 1, j as i32 - 1], round))
+            });
+            let new = from.iter().flatten().flatten().any(|b| b.source == tile);
+            if *own != tile && !new {
+                continue;
+            }
+            let side = gpu.side as i32;
+            renderer.write_picture_rim(gpu, |at| {
+                let to = at.map(|v| i32::from(v >= side) - i32::from(v < 0));
+                let there = at.map(|v| (f64::from(v) + 0.5) / f64::from(side));
+                let lent = from[(to[1] + 1) as usize][(to[0] + 1) as usize].as_ref();
+                let lent = lent.and_then(|b| {
+                    let on = |k: usize| (there[k] - f64::from(to[k]) + b.part[k]) * b.share;
+                    b.gpu.at_edge([on(0), on(1)])
+                });
+                // Where there is nothing the picture ends with its own edge.
+                lent.or_else(|| gpu.at_edge(there.map(|v| v.clamp(0.0, 1.0))))
+                    .unwrap_or_default()
+            });
+        }
+    }
+
     pub fn wanted(&self, id: &str) -> &[TileId] {
         let layer = self.layers.iter().find(|l| l.id == id);
         layer.map_or(&[], |l| &l.wanted)
@@ -440,6 +532,7 @@ impl Pictures {
                 let d = p.place.id.z - p.source.z;
                 let share = 1.0 / f64::from(1u32 << d);
                 let m = (1u32 << d) - 1;
+                let (from, part) = gpu.inner();
                 out.push(Sheet {
                     place: p.place,
                     clip: area.clip,
@@ -447,9 +540,9 @@ impl Pictures {
                     edge: area.edge,
                     gpu,
                     window: [
-                        f64::from(p.place.id.x & m) * share,
-                        f64::from(p.place.id.y & m) * share,
-                        share / 4096.0,
+                        from + f64::from(p.place.id.x & m) * share * part,
+                        from + f64::from(p.place.id.y & m) * share * part,
+                        share * part / 4096.0,
                     ]
                     .map(|v| v as f32),
                     night: l.picture.night,
