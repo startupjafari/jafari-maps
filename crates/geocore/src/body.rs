@@ -49,6 +49,13 @@ pub fn legible(diameter: f64, metres_per_pixel: f64) -> bool {
     diameter >= LEGIBLE * metres_per_pixel || metres_per_pixel <= NEAR
 }
 
+/// The same for a landform that borrows the name of a larger neighbour: such
+/// names say little, so they wait until the landform itself fills a good part
+/// of the picture.
+pub fn legible_minor(diameter: f64, metres_per_pixel: f64) -> bool {
+    diameter >= 4.0 * LEGIBLE * metres_per_pixel || metres_per_pixel <= NEAR / 4.0
+}
+
 impl Body {
     /// Length of its equator, metres.
     pub fn circumference(&self) -> f64 {
@@ -201,6 +208,9 @@ mod tests {
             assert!(legible(d, MOON.circumference() / 512.0 / z.exp2()));
         }
         assert!(!legible(5e3, 600.0));
+        // Newton G, 67 km, on a map of the whole pole and of its surroundings.
+        assert!(legible(67e3, 1300.0) && !legible_minor(67e3, 1300.0));
+        assert!(legible_minor(67e3, 650.0) && legible_minor(0.0, 15.0));
     }
 
     fn near(a: (f64, f64), b: (f64, f64)) {

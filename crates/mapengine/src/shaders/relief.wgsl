@@ -11,13 +11,29 @@ struct ShadeOut {
     @builtin(position) clip: vec4f,
     @location(0) uv: vec2f,
     @location(1) depth: vec2f,
+    @location(2) at: vec2f,
+    // Of the light on a sphere: along the slopes to the east and to the south.
+    @location(3) along: vec2f,
 }
 
 @vertex
 fn vs_shade(@location(0) pos: vec4i) -> ShadeOut {
     let p = vec2f(pos.xy);
-    let at = place(draw.offset + p * draw.scale, 0.0);
-    return ShadeOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing));
+    let on = draw.offset + p * draw.scale;
+    let at = place(on, 0.0);
+    // The light comes from the same side of the screen everywhere, and the axes of the ground are turned to it: they
+    // are other ones in every frame, the picture must not be.
+    var along = g.light.xy;
+    if g.more.w > 0.0 && g.globe.x > 0.0 {
+        let t = turned(on);
+        along = mix(along, vec2f(dot(t.east, g.light.xyz), dot(t.south, g.light.xyz)), g.globe.x);
+    }
+    return ShadeOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing), on, along);
+}
+
+// Not a part of the ground that this pass shows.
+fn unseen(in: ShadeOut) -> bool {
+    return in.depth.y < 0.0 || (g.more.w > 1.5 && !beyond(in.at));
 }
 
 // Cubic B-spline from four bilinear samples (Sigg, Hadwiger, GPU Gems 2,
@@ -42,14 +58,15 @@ fn slope(uv: vec2f) -> vec2f {
 
 @fragment
 fn fs_shade(in: ShadeOut) -> @location(0) vec4f {
-    if in.depth.y < 0.0 {
+    if unseen(in) {
         discard;
     }
     let s = slope(in.uv) * g.relief.z;
     let steep = length(s);
     let n = vec3f(-s, 1.0) / sqrt(1.0 + steep * steep);
     // Level ground keeps its colour; steep ground is a little darker anyway.
-    let lit = (dot(n, g.light.xyz) - g.light.z) * 1.5 - (1.0 - n.z) * 0.3;
+    let along = select(g.light.xy, in.along, g.more.w > 0.0);
+    let lit = (dot(n, vec3f(along, g.light.z)) - g.light.z) * 1.5 - (1.0 - n.z) * 0.3;
     // Below a slope of a few percent there is mostly noise of the model.
     // Under it the colours of slopes would no longer be those of the legend.
     let quiet = 1.0 - 0.55 * g.light.w;
@@ -75,7 +92,7 @@ fn fs_slopes(in: ShadeOut) -> @location(0) vec4f {
     // True slopes, whatever the light and the raised surface make of them.
     let angle = degrees(atan(length(slope(in.uv))));
     let pixel = clamp(fwidth(angle), 1e-3, 5.0);
-    if in.depth.y < 0.0 || angle < STEEP[0] - pixel {
+    if unseen(in) || angle < STEEP[0] - pixel {
         discard;
     }
     let first = select(5, 0, g.more.z > 0.5);
@@ -117,7 +134,13 @@ fn vs_ground(@location(0) pos: vec4i) -> GroundOut {
     let at = draw.offset + p * draw.scale;
     let h = (ground(draw.relief.xy + p * draw.relief.z) - g.relief.x) * g.relief.y;
     // Skirts hang down from the edges and close the cracks between tiles.
-    let clip = g.matrix * vec4f(at, h - f32(pos.z) * abs(draw.relief.w), 1.0);
+    let up = h - f32(pos.z) * abs(draw.relief.w);
+    if g.globe.x > 0.0 {
+        // The pictures of the ground are taken from above, see `Slice`.
+        let clip = place(at, up).clip;
+        return GroundOut(clip, turned(at).at.xy * g.globe.y, clip.w);
+    }
+    let clip = g.matrix * vec4f(at, up, 1.0);
     return GroundOut(clip, at, clip.w);
 }
 

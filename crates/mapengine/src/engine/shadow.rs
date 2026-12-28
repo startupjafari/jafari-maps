@@ -19,7 +19,7 @@ impl Engine {
 
     /// Tiles beside the picture, towards the Sun.
     pub(super) fn casters(&self, view: &View, seen: &[Placement]) -> Vec<Placement> {
-        match self.sun {
+        match self.light() {
             Some(sun) if self.has_effect::<Shadow>() && self.growth() > 0.0 => {
                 throwers(view, sun, self.profile, &self.data, seen)
             }

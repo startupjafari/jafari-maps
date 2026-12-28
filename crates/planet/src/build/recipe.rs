@@ -312,7 +312,11 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
     }
     let manifest = b.finish()?;
     manifest::set_current(&region, o.version)?;
-    // Only a list of what is done is left there.
+    // The next version takes from this one what has not changed.
+    std::fs::copy(
+        work.join("done"),
+        region.join(format!(".built-{}", o.version)),
+    )?;
     std::fs::remove_dir_all(&work)?;
     Ok((dir, manifest))
 }
@@ -352,7 +356,7 @@ fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
             write_text(p, &missions.to_string())
         })?;
     }
-    text += "\nfeatures 1";
+    text += "\nfeatures 2";
     let meta = b.manifest.meta();
     b.file("features.jgf", &text, |p| names::write(&features, p, &meta))?;
     for frame in Frame::ALL {

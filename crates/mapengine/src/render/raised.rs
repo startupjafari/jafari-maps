@@ -6,7 +6,7 @@ use super::pipe::{GRID, Maker, SLICE_SAMPLES, attachment, texture_layout, view_g
 use super::solid::{Lit, Solid, no_terrain, terrain_layout};
 use super::{Frame, GpuTerrain, ReliefFrame, Renderer};
 use crate::camera::View;
-use crate::cover::{Placement, Reach, local_rect};
+use crate::cover::{Placement, Reach, from_above, local_rect};
 use crate::effects::{Effects, Stage};
 use crate::picture::Side;
 use crate::terrain::{RIM, SLOPE_SIDE, Slope, Terrain};
@@ -121,6 +121,14 @@ impl Slice {
     }
 
     fn touches(&self, view: &View, p: Placement) -> bool {
+        if view.globe > 0.0 {
+            return from_above(view, p).is_some_and(|[lo, hi]| {
+                lo[0] - 40.0 < self.across[1]
+                    && hi[0] + 40.0 > self.across[0]
+                    && lo[1] - 40.0 < self.ahead[1]
+                    && hi[1] + 40.0 > self.ahead[0]
+            });
+        }
         let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
         let (o, side) = local_rect(view, p);
         // Strokes reach a little out of their tile.
@@ -264,6 +272,10 @@ impl Renderer {
             // One texel here is what one device pixel is on the screen.
             g.misc[2] = texels as f32;
             g.eye[3] = 1.0;
+            if f.view.globe > 0.0 {
+                // A slice shows the globe from high above its centre.
+                g.eye[..3].copy_from_slice(&[0.0, 0.0, g.globe[1] * 1e3]);
+            }
             let slant = f.view.camera.pitch.to_radians().sin() / f.view.distance;
             let (sb, cb) = f.view.camera.bearing.to_radians().sin_cos();
             g.flat_map = [(sb * slant) as f32, (-cb * slant) as f32, 0.0, 1.0];

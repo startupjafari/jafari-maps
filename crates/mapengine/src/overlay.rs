@@ -5,7 +5,7 @@
 use crate::camera::{FAR, View, World};
 use crate::cluster::{self, ALONE, Clustering, Node};
 use crate::icons::Icon;
-use crate::labels::{Cover, Labels, Quad};
+use crate::labels::{Cover, Labels, Named, Quad};
 use crate::rings::{Cluster, Disc, ICON_FROM, Lone, Paint, Rings, Sprites, Stage, layout};
 use crate::triangulate::{Pt, subdivide, triangulate};
 use bytemuck::{Pod, Zeroable};
@@ -105,6 +105,9 @@ struct Entry {
     opacity: f32,
     clusters: Option<(Clustering, Vec<Node>)>,
     rings: Option<Rings>,
+    /// Of the points, empty where there is none.
+    names: Vec<String>,
+    names_ink: Option<[f32; 4]>,
     /// Rings on the screen; the next data of the layer take them over.
     stage: Stage,
 }
@@ -457,10 +460,36 @@ impl Overlays {
                     opacity,
                     clusters: None,
                     rings: None,
+                    names: Vec::new(),
+                    names_ink: None,
                     stage,
                 },
             );
         }
+    }
+
+    /// The same places in another frame of the body. `f` tells where one place
+    /// is there.
+    pub fn turn(&mut self, f: &dyn Fn(World) -> World) {
+        for e in &mut self.entries {
+            for part in &mut e.overlay.parts {
+                for i in 0..part.len() {
+                    part[i] = f(part[i]);
+                    // Where the world ends the line goes on beside it.
+                    if i > 0 && e.overlay.kind != OverlayKind::Points {
+                        part[i].x -= (part[i].x - part[i - 1].x).round();
+                    }
+                }
+            }
+            if e.overlay.kind == OverlayKind::Fill {
+                e.mesh = mesh(&e.overlay);
+            }
+            if let Some((c, nodes)) = &mut e.clusters {
+                *nodes = cluster::build(&e.overlay.parts.concat(), &e.styles.counts, c);
+            }
+            e.stage.renew();
+        }
+        self.changed = true;
     }
 
     /// Looks of single parts; comes before [`Overlays::cluster`].
@@ -469,6 +498,66 @@ impl Overlays {
             e.styles = styles;
             self.changed |= e.overlay.kind != OverlayKind::Points;
         }
+    }
+
+    /// Names of the points, one for each; only for points. `ink`: `None` as the
+    /// names of the map.
+    pub fn name(&mut self, id: &str, names: Vec<String>, ink: Option<[f32; 4]>) {
+        for e in self.entries.iter_mut().filter(|e| e.id == id) {
+            if e.overlay.kind == OverlayKind::Points {
+                (e.names, e.names_ink) = (names, ink);
+                return;
+            }
+        }
+    }
+
+    /// Names of the points that stand alone on the screen, the most important
+    /// first: those of the upper layers, in a layer as they are listed.
+    pub fn named(&self, view: &View) -> Vec<Named> {
+        let mut out = Vec::new();
+        for e in self.entries.iter().rev() {
+            if e.names.is_empty() || e.opacity <= 0.0 {
+                continue;
+            }
+            for m in e.marks(view, 0.0) {
+                if m.node.is_group() || e.is_staged(&m.node) {
+                    continue;
+                }
+                let Some(text) = e.names.get(m.node.index as usize) else {
+                    continue;
+                };
+                if text.trim().is_empty() {
+                    continue;
+                }
+                out.push(Named {
+                    overlay: e.id.clone(),
+                    index: m.node.index,
+                    text: text.trim().to_owned(),
+                    world: m.node.at,
+                    radius: m.r + e.overlay.outline,
+                    opacity: e.opacity,
+                    ink: e.names_ink,
+                });
+            }
+        }
+        out
+    }
+
+    /// What a hit of the name of a point tells: the same as one of the point.
+    pub fn touched_name(&self, id: &str, index: u32) -> Option<Touched> {
+        let e = self.entries.iter().find(|e| e.id == id)?;
+        let at = *e.overlay.parts.iter().flatten().nth(index as usize)?;
+        Some(Touched {
+            overlay: e.id.clone(),
+            kind: OverlayKind::Points,
+            index: Some(index),
+            count: 1,
+            members: Vec::new(),
+            at,
+            min: at,
+            max: at,
+            splits: None,
+        })
     }
 
     /// Shows groups instead of crowded points; only for points.
@@ -530,7 +619,7 @@ impl Overlays {
         let reach = view.viewport.width.max(view.viewport.height);
         let fits = old.is_some_and(|o| {
             let d = view.local(o.anchor);
-            let dz = view.camera.zoom - o.zoom;
+            let dz = view.tile_zoom - o.zoom;
             (-0.7..1.0).contains(&dz)
                 && d[0].hypot(d[1]) < reach * 2.0
                 && o.curved == (view.globe > 0.0)
@@ -541,7 +630,7 @@ impl Overlays {
         self.changed = false;
         let mut b = Built {
             anchor: view.camera.center,
-            zoom: view.camera.zoom,
+            zoom: view.tile_zoom,
             curved: view.globe > 0.0,
             ..Built::default()
         };
@@ -663,6 +752,8 @@ impl Overlays {
             .filter(|e| e.overlay.kind == OverlayKind::Points && e.opacity > 0.3);
         shown
             .flat_map(|e| {
+                // A point with a name keeps its place, however small it is.
+                let named = !e.names.is_empty();
                 let cover = |[x, y]: [f32; 2], r: f32, above| Cover {
                     rect: [x - r, y - r, x + r, y + r],
                     above,
@@ -679,9 +770,9 @@ impl Overlays {
                     let above = m.node.is_group() || e.icon(&m).is_some();
                     cover(m.at, m.r + e.overlay.outline, above)
                 });
-                rings.chain(marks)
+                let large = move |c: &Cover| named || c.rect[2] - c.rect[0] >= 12.0;
+                rings.chain(marks).filter(large)
             })
-            .filter(|c| c.rect[2] - c.rect[0] >= 12.0)
             .collect()
     }
 

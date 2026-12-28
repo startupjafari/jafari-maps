@@ -54,11 +54,16 @@ impl Engine {
     }
 
     fn view_is_round(&self) -> bool {
-        crate::camera::View::new(self.camera, self.viewport, self.projection).globe > 0.0
+        crate::camera::View::new(self.camera, self.viewport, self.space()).globe > 0.0
     }
 
     pub(super) fn turn(&mut self, ms: f64) {
         if self.spins() {
+            if self.planet.is_some() {
+                let mut p = self.place();
+                p.lng -= self.spin * ms / 1000.0;
+                return self.go(p);
+            }
             let mut c = self.camera;
             c.center.x -= self.spin * ms / 1000.0 / 360.0;
             self.set(c);

@@ -44,6 +44,8 @@ pub struct Builder<'a> {
     dir: PathBuf,
     work: PathBuf,
     done: Done,
+    /// The current version and what its files were made of.
+    former: Option<(PathBuf, Done)>,
     manifest: Manifest,
     layers: Vec<layers::Info>,
     told: Told<'a>,
@@ -115,11 +117,26 @@ impl<'a> Builder<'a> {
         let body = manifest.body().context("an unknown body")?;
         std::fs::create_dir_all(dir)?;
         std::fs::create_dir_all(work)?;
+        let kept = |version: &str| dir.with_file_name(format!(".built-{version}"));
+        let list = work.join("done");
+        // A finished version that is built again.
+        let own = kept(&manifest.version);
+        if !list.exists() && own.exists() {
+            std::fs::copy(&own, &list)?;
+        }
+        let current = std::fs::read_to_string(dir.with_file_name("current")).unwrap_or_default();
+        let current = current.trim();
+        let former = (!current.is_empty() && current != manifest.version)
+            .then(|| {
+                Ok::<_, anyhow::Error>((dir.with_file_name(current), Done::open(&kept(current))?))
+            })
+            .transpose()?;
         Ok(Self {
             body,
             dir: dir.to_owned(),
             work: work.to_owned(),
-            done: Done::open(&work.join("done"))?,
+            done: Done::open(&list)?,
+            former,
             manifest,
             layers: Vec::new(),
             told,
@@ -145,7 +162,7 @@ impl<'a> Builder<'a> {
         let plan = format!("{RECIPE}\n{name}\n{stamp}");
         let plan = blake3::hash(plan.as_bytes()).to_hex().to_string();
         let path = self.dir.join(name);
-        let ready = self.done.is(name, &plan) && path.exists();
+        let ready = (self.done.is(name, &plan) && path.exists()) || self.take(name, &plan)?;
         if !ready {
             (self.told)(name, 0.0);
             make(&path).with_context(|| format!("making {name}"))?;
@@ -154,6 +171,31 @@ impl<'a> Builder<'a> {
         (self.told)(name, 1.0);
         manifest::add_files(&mut self.manifest, &self.dir, &[name])?;
         Ok(!ready)
+    }
+
+    /// The same file of the version before: layers take hours, and an update
+    /// between versions carries only what differs.
+    fn take(&self, name: &str, plan: &str) -> Result<bool> {
+        let Some((dir, done)) = &self.former else {
+            return Ok(false);
+        };
+        let (from, to) = (dir.join(name), self.dir.join(name));
+        if !done.is(name, plan) || !from.exists() {
+            return Ok(false);
+        }
+        let part = self.dir.join(format!("{name}.part"));
+        for old in [&part, &to] {
+            if old.exists() {
+                std::fs::remove_file(old)?;
+            }
+        }
+        // Finished files are never written to, only replaced.
+        if std::fs::hard_link(&from, &to).is_err() {
+            std::fs::copy(&from, &part).with_context(|| from.display().to_string())?;
+            std::fs::rename(&part, &to)?;
+        }
+        self.done.add(name, plan)?;
+        Ok(true)
     }
 
     /// Sources that the dataset is made of; each is named once.

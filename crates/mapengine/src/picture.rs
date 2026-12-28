@@ -150,14 +150,14 @@ impl Layer {
     }
 
     fn places(&self, view: &View, sun: Option<Sun>) -> Vec<Placement> {
-        let zoom = view.camera.zoom + SHARPER;
+        let zoom = view.tile_zoom + SHARPER;
         if self.picture.opacity * self.share * self.here <= 0.0
             || zoom.floor() < f64::from(self.picture.data.min_zoom) - SQUEEZE
         {
             return Vec::new();
         }
         let mut fine = view.clone();
-        fine.camera.zoom = zoom;
+        fine.tile_zoom = zoom;
         // Deeper than the data: a stretched tile is drawn in small parts,
         // whose corners `f32` still holds exactly.
         let deep = Coverage {
@@ -391,6 +391,15 @@ impl Pictures {
         }
         self.evict(frame, budget);
         all
+    }
+
+    /// Nobody looks at these pictures now: nothing more is loaded, and what is
+    /// over the budget goes.
+    pub fn rest(&mut self, frame: u64, budget: usize) {
+        for l in &mut self.layers {
+            l.wanted.clear();
+        }
+        self.evict(frame, budget);
     }
 
     fn evict(&mut self, frame: u64, budget: usize) {
