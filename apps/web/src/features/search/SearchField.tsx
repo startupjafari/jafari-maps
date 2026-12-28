@@ -33,10 +33,12 @@ export function SearchField() {
     if (document.activeElement !== ref.current) searchUi.set({ text: q });
   }, [q]);
 
+  const body = useNav((n) => n.body);
   const submit = () => {
-    const chosen = options[active];
+    // Another body has no list of results: the best answer opens.
+    const chosen = options[active] ?? (body && text.trim().length >= 2 && !loading ? options[0] : undefined);
     if (chosen) chosen.run();
-    else if (text.trim().length >= 2) {
+    else if (!body && text.trim().length >= 2) {
       searchUi.set({ typing: false, area: null });
       go({ panel: 'search', q: text.trim(), object: null });
     } else return;

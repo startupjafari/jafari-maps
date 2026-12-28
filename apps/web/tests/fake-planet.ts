@@ -88,10 +88,11 @@ export class FakePlanet {
     if (path === '/planets/moon/missions')
       return json({
         version: 1, body: 'moon',
-        labels: { kind: { lander: three('Посадочный аппарат') }, outcome: { landed: three('Успешная посадка') }, track: { rover: three('Путь ровера') } },
+        labels: { kind: { lander: three('Посадочный аппарат'), orbiter: three('Орбитальный аппарат') }, outcome: { landed: three('Успешная посадка'), planned_impact: three('Намеренное падение') }, track: { rover: three('Путь ровера') } },
         sites: [
           { id: 'surveyor-7', names: three('Surveyor 7'), position: [-11.47, -40.98], date: '1968-01-10', operator: 'NASA', kind: 'lander', outcome: 'landed', confidence: 'measured', uncertainty_m: 5, position_source: { id: 'lroc', method: 'NAC' }, facts: [{ id: 'nssdca', url: 'https://example.org/1' }] },
           { id: 'apollo-17', names: three('Apollo 17'), position: [30.77, 20.19], date: '1972-12-11', operator: 'NASA', kind: 'lander', outcome: 'landed', confidence: 'measured', uncertainty_m: null, position_source: { id: 'lroc' }, facts: [], objects: [{ id: 'A17_ALSEP', names: three('Центральная станция ALSEP'), position: [30.76, 20.19] }] },
+          { id: 'smart-1', names: three('SMART-1'), position: [-46.2, -34.3], date: '2006-09-03', operator: 'ESA', kind: 'orbiter', outcome: 'planned_impact', confidence: 'catalogue', position_source: { id: 'nssdca' } },
           { id: 'unknown', names: three('Аппарат без даты'), position: [60, 10], position_source: { id: 'nssdca' } },
         ],
         tracks: [{ id: 'apollo-17', mission: 'apollo-17', kind: 'rover', eva: null, lines: [[[30.76, 20.19], [30.6, 20.1], [30.5, 20.12]], [[30.76, 20.19], [30.8, 20.3]]], drawn_length_m: 13_000, confidence: 'measured', uncertainty_m: null, source: 'lroc', method: three('Путь ровера за три выхода по ортомозаике.') }],
@@ -99,7 +100,7 @@ export class FakePlanet {
         missing_tracks: [{ id: 'lunokhod-2', names: three('«Луноход-2»'), start: [30.41, 25.99], end: null, reason: three('Открытых данных пути с правом использования не найдено.') }],
         sources: { lroc: source('lroc'), nssdca: source('nssdca') },
       });
-    if (path.startsWith('/planets/moon/objects/')) return path.endsWith('/iau-6163') ? json(CRATER) : no(404, 'not_found');
+    if (path.startsWith('/planets/moon/objects/')) return path.endsWith('/iau-6163') ? json(CRATER) : path.endsWith('/o5') ? json({ id: 'o5', class: 'landing_site', names: { ru: 'SMART-1', local: 'SMART-1' }, position: [-46.2, -34.3], facts: {}, missions: [], photos: [] }) : no(404, 'not_found');
     if (path.startsWith('/planets/moon/photos/')) return r.fulfill({ body: PNG, contentType: 'image/png' });
     if (path === '/planets/moon/values') {
       const b = req.postDataJSON() as { points: unknown[]; layers: string[] };
@@ -120,6 +121,8 @@ export class FakePlanet {
     }
     if (path === '/search') {
       const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      if (url.searchParams.get('dataset') !== 'moon')
+        return json({ hits: 'тихое'.startsWith(q) ? [{ id: 'n77', class: 'village', name: 'Тихое', address: null, position: [70.1, 52.3], bbox: null, distance: null, score: 0.9 }] : [] });
       return json({ hits: ['tycho', 'тихо'].some((n) => n.startsWith(q)) ? [{ id: 'iau-6163', class: 'crater', name: 'Тихо', address: null, position: CRATER.position, bbox: [-13.3, -44.7, -9.4, -41.9], distance: null, score: 1 }] : [] });
     }
     if (/^\/(tiles|terrain|satellite)\//.test(path) || path.includes('/layers/')) return r.fulfill({ status: 204 });

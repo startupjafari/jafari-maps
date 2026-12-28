@@ -1,25 +1,28 @@
-import { Button, IconButton, State } from '@jafari/maps-ui';
-import { CircleDot, Copy, ImageOff, MapPinOff, Share2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Button, IconButton, Skeleton, State } from '@jafari/maps-ui';
+import { CircleDot, Copy, ImageOff, MapPinOff, Rocket, Share2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { className } from '../../i18n/classes';
-import { ApiError } from '../../lib/api';
-import { useLoad } from '../../lib/data';
+import { usePlace } from '../../lib/place';
+import { ApiError, getElevations } from '../../lib/api';
+import { type Loaded, useLoad } from '../../lib/data';
 import { back, go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
-import { useMap, usePins } from '../../map/controller';
+import { useMap, usePins, visible } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
-import { type BodyFact, type BodyObject, getObject, type Photo, say } from './api';
+import { type BodyFact, type BodyObject, getObject, type Landing, type Missions, type Photo, say } from './api';
 import { arrive, goTo, useBody, useWords, zoomOn } from './body';
 import { towards } from './geo';
 import { kindIcon } from './kinds';
-import { chosen } from './missions';
+import { LandingFacts } from './Landing';
+import { chosen, useMissions } from './missions';
+import { landingOf } from './record';
 import { ruler } from './ruler';
 import { SkyHere } from './SkyHere';
 import { SourceFact, useLicence } from './Source';
 import { FlyThere, LookAtEarth } from './Stand';
-import { useAmount, useFactText, usePlace } from './words';
+import { useAmount, useFactText } from './words';
 
 /** Always told, and in this order: a gap in the data is an answer as well. */
 const ASKED = ['diameter_m', 'area_m2', 'height_m', 'depth_m', 'rim_m', 'floor_m', 'geology', 'age', 'iron_feo', 'titanium_ti', 'origin', 'approved'] as const;
@@ -32,6 +35,8 @@ const applies = (key: string, kind: string) => {
   if (key === 'height_m') return !HOLES.has(kind) || RISES.has(kind);
   return true;
 };
+
+const LANDING = 'landing_site';
 
 export default function ObjectSheet({ onClose }: { onClose(): void }) {
   const id = useNav((n) => n.object);
@@ -46,7 +51,10 @@ function Card({ id, onClose }: { id: string; onClose(): void }) {
   const { data, error, reload, waiting } = useLoad(`${body} ${dataset.version} ${id}`, (s) => getObject(body, id, s));
   const q = useNav((n) => n.q);
   const name = data ? say(data.names, lang, id) : error ? className('planet_feature', lang) : t.app.loading;
-  const kind = data && className(data.class, lang);
+  const record = useRecord(data);
+  const { site, list } = record;
+  // "A landing site" would not be true of what was brought down on purpose.
+  const kind = data && (site ? [site.kind, site.outcome].map((w) => say(w, lang)).filter(Boolean).join('. ') || null : list.loading ? null : className(data.class, lang));
   return (
     <Sheet
       id={`object-${id}`}
@@ -63,7 +71,7 @@ function Card({ id, onClose }: { id: string; onClose(): void }) {
           <Failure error={error} retry={reload} waiting={waiting} />
         )
       ) : data ? (
-        <Facts data={data} name={name} />
+        <Facts data={data} name={name} record={record} />
       ) : (
         <ListSkeleton rows={6} />
       )}
@@ -71,23 +79,39 @@ function Card({ id, onClose }: { id: string; onClose(): void }) {
   );
 }
 
-function Facts({ data, name }: { data: BodyObject; name: string }) {
+/** What the list of missions knows of a landing: the map holds only its name and place. */
+function useRecord(data: BodyObject | undefined): { site: Landing | null; list: Loaded<Missions> } {
+  const { radius } = useBody();
+  const list = useMissions(data?.class === LANDING);
+  const site = useMemo(() => (data?.class === LANDING && list.data ? landingOf(data, list.data.landings, radius) : null), [data, list.data, radius]);
+  return { site, list };
+}
+
+function Facts({ data, name, record: { site, list } }: { data: BodyObject; name: string; record: ReturnType<typeof useRecord> }) {
   const t = useT();
   const c = useWords();
   const lang = useLang();
   const map = useMap();
   const place = usePlace();
-  const { radius } = useBody();
+  const { id: body, radius, dataset } = useBody();
+  const amount = useAmount();
   const { position, facts } = data;
+  const landing = data.class === LANDING;
+  const height = useLoad(landing && dataset.terrain ? `${dataset.version} ${position}` : null, (s) => getElevations([position], dataset.id, s));
   const across = typeof facts.diameter_m?.value === 'number' ? facts.diameter_m.value : null;
   const zoom = zoomOn(across, radius);
   usePins([{ key: 'object', position, label: name, kind: 'pin', icon: kindIcon(data.class) }]);
-  // Opened by a link, or by a press on something that is already in sight: the map moves in the first case only.
+  // Opened by a link, or by a press on the map: it moves only if the place is out of sight or the sheet lies on it.
   useEffect(() => {
     if (!map || arrive(position, zoom, radius)) return;
-    const [x, y] = map.project(position);
-    const box = document.getElementById('map')!;
-    if (!(x > 0 && y > 0 && x < box.clientWidth && y < box.clientHeight)) goTo(position, zoom, radius);
+    // The sheet tells how much it covers after it has been laid out.
+    const frame = requestAnimationFrame(() => {
+      if (visible(map, position, document.getElementById('map')!.getBoundingClientRect())) return;
+      // Where one has come close already, the scale is kept.
+      const near = map.camera().zoom;
+      goTo(position, near < 4 ? zoom : near, radius);
+    });
+    return () => cancelAnimationFrame(frame);
     // Once for a card: what follows is moved by hand.
   }, [map]);
   const other = Object.entries(facts).filter(([k]) => !(ASKED as readonly string[]).includes(k) && k !== 'iau_type');
@@ -112,15 +136,29 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
           ))}
         </div>
       )}
+      {site && say(site.note, lang) && <p className="pad small">{say(site.note, lang)}</p>}
       <dl className="facts">
-        <div className="fact">
-          <dt>{c.coords}</dt>
-          <dd className="fact__copy">
-            <span className="jm-num">{place(position, 3)}</span>
-            <IconButton label={t.object.copyCoords} icon={Copy} size={18} onClick={() => void copy(coords)} />
-          </dd>
-        </div>
-        {ASKED.filter((k) => facts[k] || applies(k, data.class)).map((k) => (
+        {site ? (
+          <LandingFacts site={site} />
+        ) : (
+          <div className="fact">
+            <dt>{c.coords}</dt>
+            <dd className="fact__copy">
+              <span className="jm-num">{place(position, 3)}</span>
+              <IconButton label={t.object.copyCoords} icon={Copy} size={18} onClick={() => void copy(coords)} />
+            </dd>
+          </div>
+        )}
+        {landing && (
+          <div className="fact">
+            <dt>{c.object.ground}</dt>
+            <dd>
+              {height.loading ? <Skeleton width="50%" /> : height.data?.[0] != null ? amount(height.data[0], 'm', 0) : c.noData}
+              <span className="cap muted small">{c.bodies[body]?.heights ?? c.heights}</span>
+            </dd>
+          </div>
+        )}
+        {ASKED.filter((k) => facts[k] || (!landing && applies(k, data.class))).map((k) => (
           <Fact key={k} name={k === 'diameter_m' && data.class !== 'crater' ? 'size_m' : k} fact={facts[k]} />
         ))}
         {other.map(([k, v]) => (
@@ -134,8 +172,20 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
         )}
       </dl>
       <div className="section">
-        <h3>{c.object.missions}</h3>
-        {data.missions.length ? (
+        {!landing && <h3>{c.object.missions}</h3>}
+        {landing ? (
+          list.error ? (
+            <Failure error={list.error} retry={list.reload} waiting={list.waiting} />
+          ) : list.loading ? (
+            <ListSkeleton rows={3} />
+          ) : site ? (
+            <Button icon={Rocket} onClick={() => (chosen.set({ id: site.id }), go({ panel: 'missions' }))}>
+              {c.object.inList}
+            </Button>
+          ) : (
+            <p className="muted">{c.object.noRecord}</p>
+          )
+        ) : data.missions.length ? (
           <div className="actions actions--few">
             {data.missions.map((m) => (
               <Button key={m.id} onClick={() => (chosen.set({ id: m.id }), go({ panel: 'missions' }))}>

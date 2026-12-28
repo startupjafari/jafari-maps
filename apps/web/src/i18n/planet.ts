@@ -16,7 +16,6 @@ const ru = {
   height: 'Высота',
   heights: 'Высоты отсчитаны от среднего радиуса тела.',
   sources: (n: number) => `Источники: ${n}`,
-  sides: { n: 'с.\u00A0ш.', s: 'ю.\u00A0ш.', e: 'в.\u00A0д.', w: 'з.\u00A0д.' },
   bodies: {
     moon: {
       name: 'Луна',
@@ -37,9 +36,6 @@ const ru = {
   },
   modes: { view: 'Вид', layers: 'Слои', missions: 'Миссии', time: 'Время', measure: 'Измерить', about: 'О карте' },
   search: {
-    label: 'Поиск по названиям и координатам',
-    placeholder: 'Название или координаты',
-    place: 'Место по координатам',
     noneText: 'Проверьте написание или введите координаты: 20,19 с. ш. 30,77 в. д.',
     off: 'В этом наборе нет поиска',
     offText: 'Названий в нём нет, но место по координатам откроется.',
@@ -88,6 +84,7 @@ const ru = {
     lit: (v: string) => `Освещено ${v}\u00A0% диска`,
     phases: { new: 'Новолуние', waxingCrescent: 'Растущий серп', firstQuarter: 'Первая четверть', waxingGibbous: 'Растущая Луна', full: 'Полнолуние', waningGibbous: 'Убывающая Луна', lastQuarter: 'Последняя четверть', waningCrescent: 'Убывающий серп' } satisfies Record<PhaseName, string>,
     overhead: 'Солнце в зените',
+    smooth: 'Рассчитано для ровного шара: горы и валы кратеров могут закрывать Солнце и Землю.',
     change: 'Другое время',
     beyond: (a: string, b: string) => `Таблицы охватывают ${a} – ${b}: положения Солнца и Земли на этот момент нет.`,
     none: 'В этом наборе нет таблиц положения Солнца и Земли.',
@@ -139,8 +136,8 @@ const ru = {
   },
   missions: {
     title: 'Миссии',
-    count: (n: number) => plural('ru', n, { one: 'посадка', few: 'посадки', many: 'посадок', other: 'посадки' }),
-    landings: 'Места посадок',
+    count: (n: number) => plural('ru', n, { one: 'место', few: 'места', many: 'мест', other: 'места' }),
+    landings: 'Посадки и падения',
     unplaced: 'Место неизвестно',
     tracks: 'Пройденные пути',
     noAccuracy: 'точность не указана',
@@ -155,7 +152,7 @@ const ru = {
     start: 'Место посадки',
     predicted: (d: string) => `После ${d} положение предсказано, а не измерено.`,
     orbits: 'Аппараты на орбите',
-    none: 'В этом наборе нет мест посадок',
+    none: 'В этом наборе нет мест посадок и падений',
     noOrbits: 'В этом наборе нет таблиц движения аппаратов. Без них их положение было бы догадкой.',
     noDate: 'дата не указана',
     date: 'Дата',
@@ -177,6 +174,9 @@ const ru = {
     noPhotos: 'Снимков этого места в наборе нет.',
     missions: 'Связанные миссии',
     noMissions: 'Связанных миссий в наборе нет.',
+    noRecord: 'Записи об этом аппарате в списке миссий набора нет.',
+    inList: 'Показать среди миссий',
+    ground: 'Высота рельефа',
     broken: 'Снимок не загрузился',
   },
   facts: {
@@ -201,7 +201,7 @@ const ru = {
     tilt: 'Рельеф поднимается, когда карта наклонена: правой кнопкой мыши или двумя пальцами.',
     raised: 'Горы на карте выше настоящих. Высоты в числах остаются верными.',
   },
-  fly: { title: 'Полёты', there: 'Перелёт', over: 'Полёт над поверхностью', earth: 'Посмотреть на Землю' },
+  fly: { title: 'Полёты', there: 'Перелёт', over: 'Полёт над поверхностью', earth: 'Посмотреть на Землю', down: 'Земля здесь под горизонтом, её не видно.', high: (deg: string, away: string, low: string) => `Земля здесь стоит на ${deg}° и в кадр не попадает. Покажем её из ближайшего места, где она на ${low}° над горизонтом, в ${away} отсюда.` },
   about: {
     system: 'Координаты',
     heights: 'Высоты',
@@ -225,7 +225,6 @@ const kk: PlanetWords = {
   height: 'Биіктік',
   heights: 'Биіктіктер дененің орташа радиусынан есептелген.',
   sources: (n) => `Дереккөздер: ${n}`,
-  sides: { n: 'с.\u00A0е.', s: 'о.\u00A0е.', e: 'ш.\u00A0б.', w: 'б.\u00A0б.' },
   bodies: {
     moon: {
       name: 'Ай',
@@ -246,9 +245,6 @@ const kk: PlanetWords = {
   },
   modes: { view: 'Көрініс', layers: 'Қабаттар', missions: 'Миссиялар', time: 'Уақыт', measure: 'Өлшеу', about: 'Карта туралы' },
   search: {
-    label: 'Атау мен координат бойынша іздеу',
-    placeholder: 'Атауы немесе координаттары',
-    place: 'Координат бойынша орын',
     noneText: 'Жазылуын тексеріңіз немесе координат енгізіңіз: 20,19 с. е. 30,77 ш. б.',
     off: 'Бұл жинақта іздеу жоқ',
     offText: 'Онда атаулар жоқ, бірақ координат бойынша орын ашылады.',
@@ -297,6 +293,7 @@ const kk: PlanetWords = {
     lit: (v) => `Дискінің ${v}\u00A0%-ы жарық`,
     phases: { new: 'Жаңа ай', waxingCrescent: 'Өсіп келе жатқан орақ', firstQuarter: 'Бірінші ширек', waxingGibbous: 'Толысып келе жатқан Ай', full: 'Толған ай', waningGibbous: 'Кеміп бара жатқан Ай', lastQuarter: 'Соңғы ширек', waningCrescent: 'Кеміп бара жатқан орақ' },
     overhead: 'Күн төбеде тұрған жер',
+    smooth: 'Тегіс шар үшін есептелген: таулар мен кратер жалдары Күн мен Жерді жауып тұруы мүмкін.',
     change: 'Басқа уақыт',
     beyond: (a, b) => `Кестелер ${a} – ${b} аралығын қамтиды: бұл сәтке Күн мен Жердің орны жоқ.`,
     none: 'Бұл жинақта Күн мен Жердің орналасу кестелері жоқ.',
@@ -348,8 +345,8 @@ const kk: PlanetWords = {
   },
   missions: {
     title: 'Миссиялар',
-    count: (n) => `${n} қону`,
-    landings: 'Қону орындары',
+    count: (n) => `${n} орын`,
+    landings: 'Қону және құлау орындары',
     unplaced: 'Орны белгісіз',
     tracks: 'Жүріп өткен жолдар',
     noAccuracy: 'дәлдігі көрсетілмеген',
@@ -364,7 +361,7 @@ const kk: PlanetWords = {
     start: 'Қонған жері',
     predicted: (d) => `${d} кейінгі орны өлшенбеген, болжанған.`,
     orbits: 'Орбитадағы аппараттар',
-    none: 'Бұл жинақта қону орындары жоқ',
+    none: 'Бұл жинақта қону және құлау орындары жоқ',
     noOrbits: 'Бұл жинақта аппараттардың қозғалыс кестелері жоқ. Оларсыз аппараттың орны болжам ғана болар еді.',
     noDate: 'күні көрсетілмеген',
     date: 'Күні',
@@ -386,6 +383,9 @@ const kk: PlanetWords = {
     noPhotos: 'Жинақта бұл орынның суреттері жоқ.',
     missions: 'Байланысты миссиялар',
     noMissions: 'Жинақта байланысты миссиялар жоқ.',
+    noRecord: 'Жинақтың миссиялар тізімінде бұл аппарат туралы жазба жоқ.',
+    inList: 'Миссиялар арасында көрсету',
+    ground: 'Бедер биіктігі',
     broken: 'Сурет жүктелмеді',
   },
   facts: {
@@ -410,7 +410,7 @@ const kk: PlanetWords = {
     tilt: 'Карта еңкейгенде бедер көтеріледі: тінтуірдің оң жақ түймесімен немесе екі саусақпен.',
     raised: 'Картадағы таулар шынайысынан биік. Сандағы биіктіктер дұрыс қалады.',
   },
-  fly: { title: 'Ұшулар', there: 'Ұшып бару', over: 'Бет үстімен ұшу', earth: 'Жерге қарау' },
+  fly: { title: 'Ұшулар', there: 'Ұшып бару', over: 'Бет үстімен ұшу', earth: 'Жерге қарау', down: 'Мұнда Жер көкжиектің астында, ол көрінбейді.', high: (deg, away, low) => `Мұнда Жер ${deg}° биіктікте тұр, кадрға сыймайды. Оны ${away} жердегі, көкжиектен ${low}° жоғары көрінетін ең жақын орыннан көрсетеміз.` },
   about: {
     system: 'Координаттар',
     heights: 'Биіктіктер',
@@ -433,7 +433,6 @@ const en: PlanetWords = {
   height: 'Height',
   heights: 'Heights are counted from the mean radius of the body.',
   sources: (n) => `Sources: ${n}`,
-  sides: { n: 'N', s: 'S', e: 'E', w: 'W' },
   bodies: {
     moon: {
       name: 'Moon',
@@ -454,9 +453,6 @@ const en: PlanetWords = {
   },
   modes: { view: 'View', layers: 'Layers', missions: 'Missions', time: 'Time', measure: 'Measure', about: 'About' },
   search: {
-    label: 'Search by names and coordinates',
-    placeholder: 'Name or coordinates',
-    place: 'Place by coordinates',
     noneText: 'Check the spelling or type coordinates: 20.19 N 30.77 E',
     off: 'This dataset has no search',
     offText: 'It has no names, but a place opens by its coordinates.',
@@ -505,6 +501,7 @@ const en: PlanetWords = {
     lit: (v) => `${v}% of the disc is lit`,
     phases: { new: 'New Moon', waxingCrescent: 'Waxing crescent', firstQuarter: 'First quarter', waxingGibbous: 'Waxing gibbous', full: 'Full Moon', waningGibbous: 'Waning gibbous', lastQuarter: 'Last quarter', waningCrescent: 'Waning crescent' },
     overhead: 'Sun overhead at',
+    smooth: 'Computed for a smooth sphere: mountains and crater rims may hide the Sun and the Earth.',
     change: 'Another time',
     beyond: (a, b) => `The tables cover ${a} – ${b}: there is no position of the Sun and the Earth for this moment.`,
     none: 'This dataset has no tables of the Sun and the Earth.',
@@ -556,8 +553,8 @@ const en: PlanetWords = {
   },
   missions: {
     title: 'Missions',
-    count: (n) => plural('en', n, { one: 'landing', other: 'landings' }),
-    landings: 'Landing sites',
+    count: (n) => plural('en', n, { one: 'place', other: 'places' }),
+    landings: 'Landings and impacts',
     unplaced: 'Place unknown',
     tracks: 'Ways on the ground',
     noAccuracy: 'accuracy is not given',
@@ -572,7 +569,7 @@ const en: PlanetWords = {
     start: 'Landing site',
     predicted: (d) => `After ${d} its place was predicted, not measured.`,
     orbits: 'Spacecraft in orbit',
-    none: 'This dataset has no landing sites',
+    none: 'This dataset has no places of landings or impacts',
     noOrbits: 'This dataset has no tables of spacecraft. Without them their place would be a guess.',
     noDate: 'no date given',
     date: 'Date',
@@ -594,6 +591,9 @@ const en: PlanetWords = {
     noPhotos: 'The dataset has no pictures of this place.',
     missions: 'Related missions',
     noMissions: 'The dataset has no related missions.',
+    noRecord: 'The list of missions of the dataset has no record of this craft.',
+    inList: 'Show among the missions',
+    ground: 'Height of the ground',
     broken: 'The picture did not load',
   },
   facts: {
@@ -618,7 +618,7 @@ const en: PlanetWords = {
     tilt: 'The relief rises when the map is tilted: with the right button of the mouse or two fingers.',
     raised: 'Mountains on the map are higher than the true ones. Heights in numbers stay right.',
   },
-  fly: { title: 'Flights', there: 'Fly there', over: 'Fly over the surface', earth: 'Look at the Earth' },
+  fly: { title: 'Flights', there: 'Fly there', over: 'Fly over the surface', earth: 'Look at the Earth', down: 'The Earth is below the horizon here and cannot be seen.', high: (deg, away, low) => `The Earth stands ${deg}° high here, out of the frame. It will be shown from the nearest place where it is ${low}° above the horizon, ${away} from here.` },
   about: {
     system: 'Coordinates',
     heights: 'Heights',

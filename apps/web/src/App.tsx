@@ -7,6 +7,7 @@ import { openAuth, useAuthOpen } from './features/auth/store';
 import { Boundary } from './features/Boundary';
 import { closePanel } from './features/close';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
+import { NextWorld } from './features/console/NextWorld';
 import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
 import { LayerCredits } from './features/layers/LayerCredits';
@@ -25,19 +26,22 @@ import { SearchSheet } from './features/search/SearchSheet';
 import { ON_MAP, PANELS } from './features/slots';
 import { RegionNotice } from './features/world/RegionNotice';
 import { t as dict, useHasDict, useT } from './i18n';
-import { datasets, loadDatasets, useDataset } from './lib/data';
+import { bodiesDict } from './i18n/bodies';
+import { bodyOf, datasets, loadDatasets, useDataset, useLoad } from './lib/data';
 import { explain } from './lib/errors';
 import { useFormat } from './lib/format';
 import { useOnline } from './lib/media';
 import { usePhone } from './lib/media';
-import { EMBED, go, listen, nav, useNav } from './lib/nav';
+import { EMBED, go, listen, nav, toBody, useNav } from './lib/nav';
 import { loadSession, onSessionEnd, session, useSession } from './lib/session';
+import { settings } from './lib/settings';
 import { useStore } from './lib/store';
 import { frameOf, isWorld, world } from './lib/world';
-import { framing, mapState, mount, type PinSpec, usePins } from './map/controller';
+import { earthWorld, framing, mapState, type PinSpec, start, stop, travel, turnBack, useMapHandlers, usePins, worldNow } from './map/controller';
 import { useMe } from './map/me';
 
 const Planet = lazy(() => import('./features/planet/Planet'));
+const NotInstalled = lazy(() => import('./features/planet/NotInstalled'));
 const Admin = lazy(() => import('./features/admin/Admin'));
 const loadThing = () => import('./features/object/ThingSheet');
 const ThingSheet = lazy(loadThing);
@@ -130,7 +134,7 @@ function Boot() {
       if (e.key === '/' && !typing && !nav.get().admin) {
         e.preventDefault();
         focusSearch();
-      } else if (e.key === 'Escape' && !document.querySelector('dialog[open], [popover=auto]:popover-open') && nav.get().panel) closePanel();
+      } else if (e.key === 'Escape' && !document.querySelector('dialog[open], [popover=auto]:popover-open') && nav.get().panel && !mapState.get().going) closePanel();
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -153,9 +157,7 @@ function Gate() {
   const { status, publicAccess, user, setup } = useSession((s) => s);
   const { list, current, error } = useStore(datasets, (s) => s);
   const body = useNav((n) => n.body);
-  // The map of one body is taken down before the parts of another begin: they would hold on to an engine that is gone.
-  const [shown, setShown] = useState(body);
-  useEffect(() => setShown(body), [body]);
+  const missing = useStore(datasets, (x) => x.list !== null && body !== null && !x.bodies.some((d) => bodyOf(d) === body));
   const offline = status === 'offline' || error?.code === 'offline';
   useEffect(() => {
     if (!offline) return;
@@ -194,16 +196,13 @@ function Gate() {
       </Center>
     );
   }
-  if (shown !== body) return <Splash />;
-  if (body)
-    return list ? (
+  if (missing)
+    return (
       <Suspense fallback={<Splash />}>
-        <Planet key={body} body={body} />
+        <NotInstalled body={body!} />
       </Suspense>
-    ) : (
-      <Splash />
     );
-  if (list && !current)
+  if (list && !current && !body)
     return (
       <Center>
         <State
@@ -216,7 +215,7 @@ function Gate() {
     );
   return (
     <OptionsProvider>
-      <Workspace />
+      <Stage />
     </OptionsProvider>
   );
 }
@@ -234,38 +233,47 @@ function Center({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Workspace() {
+/** The world the address asks for, as soon as what its map needs is known. */
+function useWanted() {
+  const id = useNav((n) => n.body);
+  const { current, bodies } = useStore(datasets, (s) => s);
+  const earth = useMemo(() => (current ? earthWorld(current, datasets.get().home ?? undefined) : undefined), [current]);
+  const dataset = bodies.find((d) => bodyOf(d) === id);
+  const other = useLoad(id && dataset ? `${id} ${dataset.version}` : null, () => import('./features/planet/world').then((m) => m.bodyWorld(id!, dataset!)));
+  return id ? { id, world: other.data, error: other.error, reload: other.reload } : { id, world: earth, error: null, reload() {} };
+}
+
+/** One map and one set of islands for every world: what is of the Earth and what is of another body changes inside them. */
+function Stage() {
   const t = useT();
-  const dataset = useDataset();
   const phone = usePhone();
-  const panel = useNav((n) => n.panel);
   const container = useRef<HTMLDivElement>(null);
+  const wanted = useWanted();
+  const { map, world: now, going } = useStore(mapState, (s) => s);
+  const here = worldNow() ? now : wanted.id;
+  const { id, world, error } = wanted;
+  useEffect(() => {
+    const [box, at] = [container.current, worldNow()];
+    if (!box) return;
+    if (going) {
+      // "Back" on the way.
+      if (at?.id === id) turnBack();
+      return;
+    }
+    if (error && at && at.id !== id) {
+      toast(explain(error).title, { tone: 'error' });
+      return toBody(at.id);
+    }
+    if (!world || world === at) return;
+    if (!map || at?.id === world.id) return start(box, world);
+    travel(box, world).catch((e: unknown) => {
+      console.error('The other world did not come:', e);
+      toast(bodiesDict[settings.get().language].failed, { tone: 'error' });
+    });
+  }, [id, world, error, map, going]);
+  useEffect(() => stop, []);
+
   const [dropping, setDropping] = useState(false);
-  useEffect(() => {
-    if (!container.current || !dataset) return;
-    return mount(container.current, dataset, {
-      click(e) {
-        if (EMBED) return;
-        const f = subject(e);
-        if (f) {
-          sawAt(f.id, f.position ?? e.lngLat);
-          go({ panel: 'object', object: f.id, q: '' });
-        }
-        else if (['object', 'thing', 'here', 'flyer'].includes(nav.get().panel ?? '')) closePanel();
-      },
-      contextmenu(e) {
-        e.originalEvent.preventDefault();
-        if (EMBED) return;
-        go({ panel: 'here', here: e.lngLat });
-      },
-    }, datasets.get().home ?? undefined);
-  }, [dataset]);
-
-  const loaded = useStore(mapState, (s) => s.loaded);
-  useEffect(() => {
-    if (loaded) for (const load of [loadThing, loadFlyer, ...Object.values(PANELS).map((p) => p.load)]) void load().catch(() => {});
-  }, [loaded]);
-
   const drag = {
     onDragOver(e: DragEvent) {
       if (!e.dataTransfer.types.includes('Files')) return;
@@ -281,38 +289,81 @@ function Workspace() {
       void openFiles([...e.dataTransfer.files]);
     },
   };
+  // On the way neither world has anything to say.
+  const still = !going && here === id;
   return (
     <>
       <a className="skip" href={`#${SEARCH_ID}`} onClick={(e) => (e.preventDefault(), focusSearch())}>
         {t.app.skip}
       </a>
-      {EMBED ? <Whole /> : <Console />}
-      <main className="stage" {...drag}>
+      {EMBED ? <Whole /> : <Console earth={here === null} />}
+      <main className="stage" data-going={going || undefined} {...(here === null ? drag : {})}>
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
-        <MapNotices />
-        <div className="credit">
-          <Position />
-          {!phone && <ScaleBar />}
-          <span className="credit__text">{dataset && <Credits dataset={dataset} onMap />}
-            <LayerCredits /></span>
-        </div>
-        {phone && <ScaleBar />}
-        <MapControls />
+        <MapNotices earth={here === null} failed={!worldNow() && error ? { error, retry: wanted.reload } : null} />
         {phone && <Quick />}
-        <MapThings />
-        <Boundary key={panel} sheet>
+        {here === null ? (
+          <OnEarth still={still} />
+        ) : (
           <Suspense>
-            <ActiveSheet />
+            <Planet key={here} body={here} still={still} />
           </Suspense>
-        </Boundary>
-        {dropping && (
+        )}
+        {!EMBED && <NextWorld />}
+        {here === null && dropping && (
           <div className="drop">
             <FileUp size={28} aria-hidden />
             {t.layers.drop}
           </div>
         )}
       </main>
+    </>
+  );
+}
+
+function OnEarth({ still }: { still: boolean }) {
+  const dataset = useDataset();
+  const phone = usePhone();
+  const panel = useNav((n) => n.panel);
+  useMapHandlers({
+    click(e) {
+      if (EMBED) return;
+      const f = subject(e);
+      if (f) {
+        sawAt(f.id, f.position ?? e.lngLat);
+        go({ panel: 'object', object: f.id, q: '' });
+      } else if (['object', 'thing', 'here', 'flyer'].includes(nav.get().panel ?? '')) closePanel();
+    },
+    contextmenu(e) {
+      e.originalEvent.preventDefault();
+      if (EMBED) return;
+      go({ panel: 'here', here: e.lngLat });
+    },
+  });
+  const loaded = useStore(mapState, (s) => s.loaded);
+  useEffect(() => {
+    if (loaded) for (const load of [loadThing, loadFlyer, ...Object.values(PANELS).map((p) => p.load)]) void load().catch(() => {});
+  }, [loaded]);
+  return (
+    <>
+      <div className="credit">
+        <Position />
+        {!phone && <ScaleBar />}
+        <span className="credit__text">
+          {dataset && <Credits dataset={dataset} onMap />}
+          <LayerCredits />
+        </span>
+      </div>
+      {phone && <ScaleBar />}
+      <MapControls />
+      <MapThings />
+      {still && (
+        <Boundary key={panel} sheet>
+          <Suspense>
+            <ActiveSheet />
+          </Suspense>
+        </Boundary>
+      )}
     </>
   );
 }
@@ -332,7 +383,7 @@ function Whole() {
 /** Tells a browser without graphics from an engine that failed for another reason. */
 const hasGraphics = () => !!document.createElement('canvas').getContext('webgl2');
 
-function MapNotices() {
+function MapNotices({ earth, failed }: { earth: boolean; failed: { error: unknown; retry(): void } | null }) {
   const t = useT();
   const online = useOnline();
   const { loaded, error } = useStore(mapState, (s) => s);
@@ -342,10 +393,27 @@ function MapNotices() {
         <State icon={MonitorX} tone="error" title={t.errors.gpu} text={hasGraphics() ? t.errors.engineText : t.errors.gpuText} />
       </div>
     );
+  if (failed) {
+    const { title, text } = explain(failed.error);
+    return (
+      <div className="stage__state">
+        <State icon={WifiOff} tone="error" title={title} text={text} action={<Button onClick={failed.retry}>{t.app.retry}</Button>} />
+      </div>
+    );
+  }
   return (
     <>
-      <Veil done={loaded} />
-      {online && loaded && <RegionNotice />}
+      {earth ? (
+        <Veil done={loaded} />
+      ) : (
+        !loaded && (
+          <div className="body-veil" role="status">
+            <Mark size={20} />
+            {t.map.drawing}
+          </div>
+        )
+      )}
+      {online && loaded && earth && <RegionNotice />}
       {!online && (
         <div className="notice" role="status">
           <Note tone="warning">

@@ -1,6 +1,6 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
 import { Bookmark, ChartColumn, CloudSun, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, Sparkles, type LucideIcon } from 'lucide-react';
-import { type CSSProperties, useState } from 'react';
+import { type CSSProperties, type ReactNode, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { isEmpty } from '../analytics/store';
 import { toggleWeather } from '../weather/quantities';
@@ -15,12 +15,11 @@ import { useDataset } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { formatCoords, inBounds, scaleBar } from '../../lib/geo';
 import { go, type Panel, toggleCentre, useNav } from '../../lib/nav';
-import { useNarrow, usePhone } from '../../lib/media';
-import { useStore } from '../../lib/store';
+import { usePhone } from '../../lib/media';
+import { createStore, useStore } from '../../lib/store';
 import { cameraStore, fly, useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
 import { holdCamera } from '../route/follow';
-import { BodySwitch } from './BodySwitch';
 import { Quick } from './Quick';
 import { useStyleFlyout } from '../view/StyleFlyout';
 import { SearchField } from '../search/SearchField';
@@ -33,13 +32,15 @@ const MODES: readonly { id: 'route' | 'layers' | 'places' | 'measure' | 'about';
   { id: 'about', icon: Info },
 ];
 
-/** Two islands at the top: the mark with the tools, and the search field.
+/** Where the tools of another body come: they are loaded with it. */
+export const toolSlot = createStore<{ element: HTMLElement | null }>({ element: null });
+const setSlot = (element: HTMLElement | null) => toolSlot.set({ element });
+
+/** Two islands at the top: the mark with the tools, and the search field. They stay for every world, only the tools differ.
  *  On a phone they join into one strip at the bottom. */
-export function Console() {
+export function Console({ earth }: { earth: boolean }) {
   const t = useT();
-  const panel = useNav((n) => n.panel);
   const phone = usePhone();
-  const narrow = useNarrow();
   return (
     <footer className="console">
       <div className="tools">
@@ -47,23 +48,8 @@ export function Console() {
           <Mark size={28} />
           <span className="jm-sr">{t.app.name}</span>
         </span>
-        <nav className="modes" aria-label={t.modes.label}>
-        {!narrow && <BodySwitch tool />}
-        {!phone && <NanoButton tool />}
-        {MODES.map(({ id, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            id={`mode-${id}`}
-            className="mode"
-            aria-expanded={panel === id}
-            aria-controls={panel === id ? 'sheet' : undefined}
-            onClick={() => go({ panel: panel === id ? null : (id satisfies Panel) })}
-          >
-            <Icon size={20} aria-hidden />
-            <span>{t.modes[id]}</span>
-          </button>
-        ))}
+        <nav ref={setSlot} className="modes" aria-label={t.modes.label}>
+          {earth && <EarthModes />}
         </nav>
         {!phone && <Quick />}
       </div>
@@ -72,14 +58,37 @@ export function Console() {
   );
 }
 
+function EarthModes() {
+  const t = useT();
+  const panel = useNav((n) => n.panel);
+  const phone = usePhone();
+  return (
+    <>
+      {!phone && <NanoButton tool />}
+      {MODES.map(({ id, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          id={`mode-${id}`}
+          className="mode"
+          aria-expanded={panel === id}
+          aria-controls={panel === id ? 'sheet' : undefined}
+          onClick={() => go({ panel: panel === id ? null : (id satisfies Panel) })}
+        >
+          <Icon size={20} aria-hidden />
+          <span>{t.modes[id]}</span>
+        </button>
+      ))}
+    </>
+  );
+}
+
 /** At the middle of the right edge, whatever is open. Fingers zoom by themselves,
  *  so a phone keeps only the compass and the position. */
-export function MapControls() {
+export function Controls({ beside, children }: { beside?: ReactNode; children?: ReactNode }) {
   const t = useT();
-  const styles = useStyleFlyout();
   const map = useMap();
   const phone = usePhone();
-  const narrow = useNarrow();
   return (
     <div className="controls" data-tips="beside">
       {!phone && (
@@ -89,20 +98,27 @@ export function MapControls() {
           <IconButton label={t.map.zoomOut} icon={Minus} disabled={!map} onClick={() => map?.easeTo({ zoom: map.camera().zoom - 1 }, 200)} />
         </div>
       )}
-      <div className="controls__group">
-        <CompassButton hideNorth={phone} />
-        <LocateButton />
-      </div>
+      <CompassButton hideNorth={phone}>{beside}</CompassButton>
+      {children}
+    </div>
+  );
+}
+
+/** The same with what only the Earth has. */
+export function MapControls() {
+  const styles = useStyleFlyout();
+  const phone = usePhone();
+  return (
+    <Controls beside={<LocateButton />}>
       <div className="controls__group controls__modes">
         {phone && <NanoButton />}
         {styles.button}
         <WeatherButton />
         <AnalyticsButton />
         <CentreButton />
-        {narrow && <BodySwitch />}
       </div>
       {styles.column}
-    </div>
+    </Controls>
   );
 }
 
@@ -192,22 +208,29 @@ export function ScaleBar() {
   );
 }
 
-function CompassButton({ hideNorth }: { hideNorth?: boolean }) {
+/** The compass with what stands in its group. */
+function CompassButton({ hideNorth, children }: { hideNorth?: boolean; children?: ReactNode }) {
   const t = useT();
   const map = useMap();
   const pose = useStore(cameraStore, (c) => `${Math.round(c.bearing)} ${Math.round(c.pitch)}`);
   const [bearing, pitch] = pose.split(' ').map(Number) as [number, number];
   const level = bearing % 360 === 0 && pitch === 0;
-  if (hideNorth && level) return null;
+  const compass = !(hideNorth && level);
+  if (!compass && !children) return null;
   return (
-    <IconButton
-      label={t.map.north}
-      icon={Navigation2}
-      disabled={!map || level}
-      className="compass"
-      style={{ '--turn': `${-bearing}deg` } as CSSProperties}
-      onClick={() => map?.easeTo({ bearing: 0, pitch: 0 }, 300)}
-    />
+    <div className="controls__group">
+      {compass && (
+        <IconButton
+          label={t.map.north}
+          icon={Navigation2}
+          disabled={!map || level}
+          className="compass"
+          style={{ '--turn': `${-bearing}deg` } as CSSProperties}
+          onClick={() => map?.easeTo({ bearing: 0, pitch: 0 }, 300)}
+        />
+      )}
+      {children}
+    </div>
   );
 }
 

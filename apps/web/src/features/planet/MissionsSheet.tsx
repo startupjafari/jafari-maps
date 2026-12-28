@@ -1,9 +1,9 @@
-import type { LngLat } from '@jafari/maps';
 import { Note, State } from '@jafari/maps-ui';
 import { ChevronDown, Rocket } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useLang } from '../../i18n';
 import { date } from '../../i18n/plural';
+import { usePlace } from '../../lib/place';
 import { useFormat } from '../../lib/format';
 import { useStore } from '../../lib/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
@@ -12,12 +12,13 @@ import { ToggleTile } from '../ToggleTile';
 import { type Landing, type Orbit, type RoverTrack, say, type Unplaced as UnplacedSite, type Untracked } from './api';
 import { goTo, useBody, useWords, zoomOn } from './body';
 import { distance } from './geo';
+import { LandingFacts, Line } from './Landing';
 import { chosen, useMissions } from './missions';
 import { craftAt, since, until } from './ephemeris';
 import { useMoment } from './moment';
 import { SourceFact } from './Source';
 import { FlyThere } from './Stand';
-import { useAmount, usePlace } from './words';
+import { useAmount } from './words';
 
 /** Who has been there, how far the rovers went, and what flies around now if it is known. */
 export default function MissionsSheet({ onClose }: { onClose(): void }) {
@@ -76,13 +77,6 @@ export default function MissionsSheet({ onClose }: { onClose(): void }) {
   );
 }
 
-const Line = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div className="fact">
-    <dt>{label}</dt>
-    <dd>{children}</dd>
-  </div>
-);
-
 /** A row that opens under itself; the map shows the same one. */
 function Entry({ id, title, sub, onOpen, children }: { id: string; title: string; sub: string; onOpen(): void; children: React.ReactNode }) {
   const open = useStore(chosen, (s) => s.id === id);
@@ -105,22 +99,6 @@ function Entry({ id, title, sub, onOpen, children }: { id: string; title: string
   );
 }
 
-/** The place, how it was found and how surely. */
-function Place({ at, accuracy, sure }: { at: LngLat; accuracy: number | null; sure: Landing['confidence'] }) {
-  const c = useWords();
-  const amount = useAmount();
-  const place = usePlace();
-  return (
-    <Line label={c.coords}>
-      <span className="jm-num">{place(at, 4)}</span>
-      <span className="cap muted small">
-        {sure && `${c.sure[sure]}, `}
-        {accuracy === null ? c.missions.noAccuracy : c.missions.accuracy(amount(accuracy, 'm'))}
-      </span>
-    </Line>
-  );
-}
-
 function Site({ site: l }: { site: Landing }) {
   const c = useWords();
   const lang = useLang();
@@ -130,24 +108,7 @@ function Site({ site: l }: { site: Landing }) {
     <Entry id={l.id} title={say(l.names, lang, l.id)} sub={[when, l.operator].filter(Boolean).join(', ')} onOpen={() => goTo(l.position, 7, radius)}>
       {say(l.note, lang) && <p className="small">{say(l.note, lang)}</p>}
       <dl className="facts facts--flush">
-        <Line label={c.missions.date}>{when}</Line>
-        <Line label={c.missions.operator}>{l.operator ?? c.noData}</Line>
-        <Line label={c.missions.what}>{say(l.kind, lang) || c.noData}</Line>
-        <Line label={c.missions.end}>{say(l.outcome, lang) || c.noData}</Line>
-        <Place at={l.position} accuracy={l.accuracy_m} sure={l.confidence} />
-        {l.things.length > 0 && <Line label={c.missions.beside}>{l.things.map((o) => say(o.names, lang, o.id)).join(', ')}</Line>}
-        <Line label={c.missions.placeSource}>
-          <SourceFact source={l.source} full />
-        </Line>
-        {l.facts.length > 0 && (
-          <Line label={c.missions.factSource}>
-            {l.facts.map((s, i) => (
-              <span key={i} className="cap">
-                <SourceFact source={s} />
-              </span>
-            ))}
-          </Line>
-        )}
+        <LandingFacts site={l} />
       </dl>
       <FlyThere at={l.position} zoom={12} />
     </Entry>

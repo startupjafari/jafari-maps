@@ -1,5 +1,5 @@
 import { parseColor } from './color.js';
-import type { LngLat } from './types.js';
+import type { LngLat, Padding } from './types.js';
 
 export function amount(name: string, n: number, most: number): number {
   if (!(n <= most)) throw new TypeError(`${name}: ${n} are more than ${most}`);
@@ -48,4 +48,13 @@ export function edge(o: { outline?: { color: string; width: number }; opacity?: 
 
 export function rank(v = 0): number {
   return Math.round(within('order', v, -1e9, 1e9));
+}
+
+export function finite(...values: number[]): void {
+  if (!values.every(Number.isFinite)) throw new TypeError('A coordinate or camera value is not a finite number');
+}
+
+export function full(p: number | Padding | undefined): Required<Padding> {
+  if (typeof p === 'number') return { top: p, right: p, bottom: p, left: p };
+  return { top: p?.top ?? 0, right: p?.right ?? 0, bottom: p?.bottom ?? 0, left: p?.left ?? 0 };
 }

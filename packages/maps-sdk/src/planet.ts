@@ -1,5 +1,5 @@
 import type { Engine } from './engine.js';
-import type { DatasetInfo, FrameName, PlanetLayer } from './types.js';
+import type { DatasetInfo, FrameName, PlanetLayer, WorldId } from './types.js';
 
 /** In the order of the engine. */
 export const FRAMES: readonly FrameName[] = ['main', 'north', 'south'];
@@ -16,6 +16,12 @@ export function radiusOf(d: DatasetInfo): number {
   const { radius } = d.body;
   if (!(Number.isFinite(radius) && radius > 0)) throw new TypeError('The radius of a body is a number of metres');
   return radius;
+}
+
+/** Which of the worlds that see each other the map is of; `null`: none of them. */
+export function worldOf(d: DatasetInfo): WorldId | null {
+  const id = d.body?.id ?? 'earth';
+  return id === 'earth' || id === 'moon' ? id : null;
 }
 
 /** The first thing a new engine is told. */

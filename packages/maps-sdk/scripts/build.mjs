@@ -2,7 +2,7 @@
 //   node scripts/build.mjs [--ts-only]
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -78,5 +78,6 @@ async function wasm() {
 }
 
 if (!process.argv.includes('--ts-only')) await wasm();
+cpSync(join(pkg, 'assets'), join(pkg, 'dist/worlds'), { recursive: true });
 const tsc = join(dirname(createRequire(import.meta.url).resolve('typescript/package.json')), 'bin/tsc');
 execFileSync(process.execPath, [tsc, '-p', pkg], { stdio: 'inherit', cwd: pkg });

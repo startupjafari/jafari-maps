@@ -149,7 +149,7 @@ const NAMES: Record<string, readonly [kk: string, ru: string, en: string]> = {
   catena: ['Кратерлер тізбегі', 'Цепочка кратеров', 'Crater chain'],
   promontorium: ['Мүйіс', 'Мыс', 'Headland'],
   planet_feature: ['Бедер нысаны', 'Деталь рельефа', 'Landform'],
-  landing_site: ['Қону орны', 'Место посадки', 'Landing site'],
+  landing_site: ['Қону немесе құлау орны', 'Место посадки или падения', 'Landing or impact site'],
   rover_track: ['Ғарыш көлігінің ізі', 'Маршрут лунохода', 'Rover track'],
 };
 const INDEX: Record<Language, 0 | 1 | 2> = { kk: 0, ru: 1, en: 2 };

@@ -107,7 +107,10 @@ describe('another body', () => {
     const url = serialize({ ...EMPTY, ...n });
     expect(url).toBe('#body=moon&at=20.19,30.77,5.5,10,40&pl=lro-wac,ice:40&t=2026-12-28T12:00Z&p=object&po=n12');
     expect(parse(url)).toMatchObject({ body: 'moon', bodyLayers: n.bodyLayers, time: n.time, object: 'n12', panel: 'object', layers: {} });
-    expect(parse('#body=moon&t=off&flat=1')).toMatchObject({ time: 'off', flat: true });
+    expect(parse('#body=moon&t=off&flat=1')).toMatchObject({ time: null, even: true, flat: true });
+    const lit = serialize({ ...EMPTY, body: 'moon', time: n.time!, even: true });
+    expect(lit).toBe('#body=moon&t=2026-12-28T12:00Z&light=off');
+    expect(parse(lit)).toMatchObject({ time: n.time, even: true });
   });
   it('opens nothing it does not have, and drops what is wrong', () => {
     expect(parse('#body=moon&p=route&pl=../x,ice:400&t=soon&po=<b>')).toMatchObject({ body: 'moon', panel: null, bodyLayers: { ice: null }, time: null, object: null });
@@ -124,6 +127,11 @@ describe('another body', () => {
     toBody(null);
     expect(nav.get()).toMatchObject({ body: null, camera, panel: 'layers', layers: { banks: true }, via: [[1, 2], null] });
     expect(location.hash).toBe('#at=43.2,76.9,12&l=banks&p=layers');
+    // The other body is found as it was left too, or where a found thing is.
+    toBody('moon');
+    expect(nav.get()).toMatchObject({ body: 'moon', camera: { zoom: 2 }, panel: 'about' });
+    toBody(null, { panel: 'object', object: 'n5', q: 'x' });
+    expect(nav.get()).toMatchObject({ body: null, panel: 'object', object: 'n5', layers: { banks: true } });
     go(EMPTY);
   });
 });

@@ -1,15 +1,4 @@
 /* Maps of other bodies: only what the sheets and the islands of the Earth do not have. */
-.body-veil {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  background: var(--jf-bg-subtle);
-  color: var(--jf-text-secondary);
-}
 .install {
   display: grid;
   gap: 8px;
@@ -105,4 +94,10 @@
 /* Names of kinds of ground are long: a third column would run into the next one. */
 .overs--body .legend--columns {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* Beside a button, about what it will do. */
+.stand__note {
+  flex-basis: 100%;
+  grid-column: 1 / -1;
+  margin: 0;
 }

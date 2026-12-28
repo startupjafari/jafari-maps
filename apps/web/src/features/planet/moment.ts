@@ -12,17 +12,14 @@ const useClock = () =>
     },
     () => Math.floor(Date.now() / MINUTE) * MINUTE,
   );
-/** For which moment the sky is. With even light it is the present one. */
+/** For which moment the sky is. */
 export function useMoment(): number {
   const time = useNav((n) => n.time);
   const now = useClock();
-  return typeof time === 'number' ? time : now;
+  return time ?? now;
 }
 export function useSky(): Sky {
   const { sky } = useBody();
   return skyOf(sky.data, useMoment());
 }
-export const momentNow = () => {
-  const { time } = nav.get();
-  return typeof time === 'number' ? time : Date.now();
-};
+export const momentNow = () => nav.get().time ?? Date.now();
