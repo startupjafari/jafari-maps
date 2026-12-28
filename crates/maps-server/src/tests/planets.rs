@@ -171,6 +171,7 @@ fn build_moon(data: &Path, id: &str, version: &str) -> std::path::PathBuf {
     pictures(&dir.join("heat-main.pmtiles"), &[(0, 0, 0), (1, 1, 0)], PNG);
     pictures(&dir.join("heat-north.pmtiles"), &[(0, 0, 0)], PNG);
     pictures(&dir.join("rocks-main.pmtiles"), &[(0, 0, 0)], b"<script>");
+    pictures(&dir.join("relief-main.pmtiles"), &[(0, 0, 0)], PNG);
     let zooms = json!({"min_zoom": 0, "max_zoom": 1});
     let layers = json!([
         layer(
@@ -187,6 +188,14 @@ fn build_moon(data: &Path, id: &str, version: &str) -> std::path::PathBuf {
             json!({
                 "values": {"scale": 1, "offset": 0, "unit": ""},
                 "legend": {"kind": "classes", "items": []},
+            })
+        ),
+        // Its numbers are the heights of the dataset, here in kilometres.
+        layer(
+            "relief",
+            json!({"main": zooms}),
+            json!({
+                "values": {"from": "terrain", "scale": 0.001, "offset": 0, "unit": "km", "decimals": 2},
             })
         ),
     ]);
@@ -257,6 +266,8 @@ async fn a_body_is_described_and_apart_from_the_earth() {
     let moon = &list[1];
     assert_eq!(moon["body"], "moon");
     assert_eq!(moon["terrain"]["frames"], json!(["main", "north"]));
+    assert_eq!(moon["terrain"]["max_zooms"], json!({"main": 3, "north": 5}));
+    assert_eq!(moon["terrain"]["max_zoom"], 3);
     assert_eq!(
         moon["capabilities"],
         json!(["search", "terrain", "features"])
@@ -423,6 +434,15 @@ async fn pictures_and_numbers_of_layers() {
         .json();
     let near = near["values"]["rocks"].as_array().unwrap().clone();
     assert!(near.iter().all(|v| *v == 3.0 || *v == 8.0), "{near:?}");
+    // The pole is only in the terrain of the polar frame.
+    let places = json!([[30, 78], [0, 90], [0, -89]]);
+    let relief = c
+        .post(url, ask(places, json!(["relief", "heat"])))
+        .await
+        .json();
+    close(&relief["values"]["relief"][0], (RIM - DEPTH) / 1000.0, 0.01);
+    close(&relief["values"]["relief"][1], 0.0, 0.01);
+    assert_eq!(relief["values"]["relief"][2], Value::Null);
     let many: Vec<_> = (0..513).map(|_| [0, 0]).collect();
     for bad in [
         ask(json!([]), json!(["heat"])),
@@ -643,7 +663,18 @@ async fn a_damaged_version_never_replaces_a_sound_one() {
         p["dataset"]["version"].as_str().unwrap().to_owned()
     };
     type Harm = fn(&Path);
-    let harms: [Harm; 7] = [
+    let harms: [Harm; 9] = [
+        |d| {
+            for name in ["terrain.jgf", "terrain-north.jgf"] {
+                std::fs::remove_file(d.join(name)).unwrap();
+            }
+        },
+        |d| {
+            let text = std::fs::read_to_string(d.join("layers.json")).unwrap();
+            let other = text.replace("\"from\":\"terrain\"", "\"from\":\"elsewhere\"");
+            assert_ne!(text, other);
+            std::fs::write(d.join("layers.json"), other).unwrap();
+        },
         |d| std::fs::write(d.join("models-pole.zip"), "PK").unwrap(),
         |d| std::fs::write(d.join("heat-main.pmtiles"), b"PMTiles\x03 and no more").unwrap(),
         |d| std::fs::remove_file(d.join("heat-north.pmtiles")).unwrap(),

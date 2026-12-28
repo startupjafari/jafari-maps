@@ -56,11 +56,26 @@ struct Legend {
 /// The number is the stored one times `scale` plus `offset`.
 #[derive(Clone, Copy, Debug, Deserialize)]
 struct Values {
+    /// Where it is stored, when not in files of the layer.
+    #[serde(default)]
+    from: Option<Stored>,
+    #[serde(default = "one")]
     scale: f64,
     #[serde(default)]
     offset: f64,
     #[serde(default)]
     decimals: Option<u8>,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Stored {
+    /// The heights of the dataset, metres.
+    Terrain,
 }
 
 #[derive(Deserialize)]
@@ -290,7 +305,13 @@ impl Layer {
         if let Some(v) = d.values {
             let sound = v.scale.is_finite() && v.scale != 0.0 && v.offset.is_finite();
             ensure!(sound, "{id}: scale of the values");
-            let is = |f: Frame| m.files().any(|x| x.0 == values_file(id, f));
+            let is = |f: Frame| {
+                let file = match v.from {
+                    Some(Stored::Terrain) => polar("terrain", f),
+                    None => values_file(id, f),
+                };
+                m.files().any(|x| x.0 == file)
+            };
             ensure!(Frame::ALL.into_iter().any(is), "{id} has no file of values");
         }
         Ok(Self {
@@ -321,7 +342,7 @@ impl Layer {
                     Ok(())
                 });
             }
-            if self.values.is_some() {
+            if self.values.is_some_and(|v| v.from.is_none()) {
                 open(&values_file(&self.id, frame), &mut |path, sum| {
                     self.numbers.push((frame, TerrainSet::open(path, sum)?));
                     Ok(())
@@ -336,21 +357,30 @@ impl Layer {
     }
 
     pub fn has_values(&self) -> bool {
-        !self.numbers.is_empty()
+        match self.values {
+            Some(v) => v.from.is_some() || !self.numbers.is_empty(),
+            None => false,
+        }
     }
 
     /// What the layer says at true coordinates; `None`: nothing.
     pub fn value(
         &self,
-        body: &Body,
+        d: &Dataset,
         cache: &HeightCache,
         p: [f64; 2],
     ) -> geoformat::Result<Option<f64>> {
         let Some(v) = self.values else {
             return Ok(None);
         };
-        let grids = self.numbers.iter().map(|(f, s)| (*f, s));
-        let found = Grids::new(body, cache, grids).at(p, 0.0, self.classes)?;
+        let grids = match v.from {
+            Some(Stored::Terrain) => Grids::heights(d, cache),
+            None => {
+                let own = self.numbers.iter().map(|(f, s)| (*f, s));
+                Grids::new(d.manifest.body(), cache, own)
+            }
+        };
+        let found = grids.at(p, 0.0, self.classes)?;
         Ok(found.map(|(n, _)| {
             let n = n * v.scale + v.offset;
             let k = 10f64.powi(v.decimals.unwrap_or(6).min(9).into());

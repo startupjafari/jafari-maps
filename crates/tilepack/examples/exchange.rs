@@ -21,7 +21,7 @@ fn read(path: &Path) -> Result<Value> {
 
 /// Heights of a dataset directory, or of `directory:layer`.
 fn grids(from: &str) -> Result<Grids> {
-    let (dir, layer) = from
+    let (dir, mut layer) = from
         .rsplit_once(':')
         .map_or((from, None), |(d, l)| (d, Some(l)));
     let dir = Path::new(dir);
@@ -34,11 +34,16 @@ fn grids(from: &str) -> Result<Grids> {
         let of = |l: &&Value| l["id"] == id;
         let l = all.as_array().and_then(|a| a.iter().find(of));
         let v = &l.ok_or(Error::Wrong("no such layer"))?["values"];
-        let one = v["scale"].as_f64();
+        if !v.is_object() {
+            return Err(Error::Wrong("the layer has no numbers"));
+        }
         scale = (
-            one.ok_or(Error::Wrong("the layer has no numbers"))?,
+            v["scale"].as_f64().unwrap_or(1.0),
             v["offset"].as_f64().unwrap_or(0.0),
         );
+        if v["from"] == "terrain" {
+            layer = None;
+        }
     }
     let name = |f: Frame| match (layer, f) {
         (Some(id), f) => format!("{id}-{}.values.jgf", f.id()),
