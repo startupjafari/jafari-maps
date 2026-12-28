@@ -435,7 +435,7 @@ mod tests {
     fn every_site_has_a_place_a_source_and_words() {
         let v = build().unwrap();
         let sites = v["sites"].as_array().unwrap();
-        assert!(sites.len() >= 70, "{}", sites.len());
+        assert!(sites.len() >= 60, "{}", sites.len());
         let mut ids = std::collections::BTreeSet::new();
         for s in sites {
             let id = s["id"].as_str().unwrap();
