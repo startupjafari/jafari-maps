@@ -795,7 +795,8 @@ async function guess(text: string, x: Here) {
   if (ask && (await carry(ask, x))) return;
   if (d.signal.aborted) return;
   nano.set({ ms: null });
-  if (known) {
+  // Without an article the model would answer by heart: here that is not told.
+  if (known && known.said.length && known.sure >= 0.3) {
     const told = await answerLast(d, known);
     if (d.signal.aborted) return;
     if (!told.near || known.sure >= 0.5) return d.answer(onlyWords(told.answer));
