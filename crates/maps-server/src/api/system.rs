@@ -25,7 +25,7 @@ pub async fn readyz(State(app): State<Arc<App>>) -> Response {
         "status": if ready { "ready" } else { "not_ready" },
         "database": database,
         "datasets_scanned": scanned,
-        "datasets": app.catalog.all().len(),
+        "datasets": app.catalog.all().len() + app.catalog.planets().len(),
     });
     let status = if ready {
         StatusCode::OK

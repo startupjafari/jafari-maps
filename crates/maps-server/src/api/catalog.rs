@@ -70,7 +70,11 @@ pub(super) fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiRe
         });
     }
     let one = match id {
-        Some(id) => Some(app.catalog.get(id).ok_or_else(unknown_dataset)?),
+        Some(id) => {
+            // The categories are those of the Earth.
+            let d = app.catalog.get(id).filter(|d| d.on_earth());
+            Some(d.ok_or_else(unknown_dataset)?)
+        }
         None => {
             let all = app.catalog.all();
             all.into_iter().find(|d| d.features.is_some())

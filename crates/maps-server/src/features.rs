@@ -6,7 +6,7 @@
 use anyhow::{Context, ensure};
 use geocore::geodesy::{distance, ring_area};
 use geocore::varint::{self, Cursor};
-use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, SourceKind};
+use geocore::{BBox, Body, Class, Coord, Feature, FeatureId, Geometry, Layer, SourceKind};
 use geoformat::features::FeatureFile;
 use geoformat::{Container, ContainerWriter, FileKind, codec};
 use geosearch::Located;
@@ -229,6 +229,31 @@ impl Card {
     pub fn told<'a>(&'a self, keys: &'a [&str]) -> impl Iterator<Item = (&'a str, &'a str)> {
         let own = keys.iter().filter_map(|k| self.attrs.get_key_value(*k));
         own.map(|(k, v)| (&k[..], &v[..]))
+    }
+
+    /// Sizes on a sphere: [`card`] counts them on the Earth.
+    pub fn measure(&mut self, body: &Body, found: &[Feature]) {
+        let at = |c: &Coord| (c.lon_deg(), c.lat_deg());
+        let ring = |r: &[Coord]| body.area(&r.iter().map(at).collect::<Vec<_>>());
+        let line = |l: &Vec<Coord>| -> f64 {
+            let pairs = l.windows(2);
+            pairs.map(|w| body.distance(at(&w[0]), at(&w[1]))).sum()
+        };
+        let (mut area, mut length) = (0.0f64, 0.0f64);
+        for f in found {
+            match &f.geometry {
+                Geometry::Points(_) => {}
+                Geometry::Lines(l) => length = length.max(l.iter().map(line).sum()),
+                Geometry::Polygons(p) => {
+                    let part = |p: &geocore::Polygon| {
+                        ring(&p.outer) - p.holes.iter().map(|h| ring(h)).sum::<f64>()
+                    };
+                    area = area.max(p.iter().map(part).sum());
+                }
+            }
+        }
+        let known = |v: f64| (v > 0.0).then(|| (v * 10.0).round() / 10.0);
+        (self.area, self.length) = (known(area), known(length));
     }
 
     pub fn located(&self) -> Located<'_> {

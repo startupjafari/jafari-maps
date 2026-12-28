@@ -29,6 +29,7 @@ mod openapi;
 /// The hand-made road networks of the routing tests.
 #[path = "../../../routing/tests/common/mod.rs"]
 mod osm;
+mod planets;
 mod sources;
 mod statistics;
 mod storms;

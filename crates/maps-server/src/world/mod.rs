@@ -200,6 +200,8 @@ impl World {
             profiles,
             composite: true,
             frame: None,
+            body: None,
+            frames: &[],
         }
     }
 }

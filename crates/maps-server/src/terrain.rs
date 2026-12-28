@@ -21,6 +21,9 @@ pub struct TerrainInfo {
     pub max_zoom: u8,
     /// West, south, east, north in degrees.
     pub bbox: [f64; 4],
+    /// Of another body: the frames there are heights in.
+    #[serde(skip_deserializing, skip_serializing_if = "<[_]>::is_empty")]
+    pub frames: &'static [&'static str],
 }
 
 pub struct TerrainSet {
@@ -80,7 +83,11 @@ impl HeightCache {
         }
     }
 
-    fn tile(&self, set: &TerrainSet, tile: TileId) -> geoformat::Result<Option<Arc<HeightTile>>> {
+    pub fn tile(
+        &self,
+        set: &TerrainSet,
+        tile: TileId,
+    ) -> geoformat::Result<Option<Arc<HeightTile>>> {
         let key = (set.id, tile.key());
         {
             let mut e = self.entries.lock().unwrap_or_else(|e| e.into_inner());
@@ -383,7 +390,7 @@ fn climb(mut heights: impl Iterator<Item = f64>) -> (f64, f64) {
     (up, down)
 }
 
-fn summary(heights: &[Option<f64>], step: f64) -> Option<Elevation> {
+pub fn summary(heights: &[Option<f64>], step: f64) -> Option<Elevation> {
     let known = || {
         let all = heights.iter().enumerate();
         all.filter_map(|(i, h)| Some((i, (*h)?)))
