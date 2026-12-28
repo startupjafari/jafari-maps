@@ -7,7 +7,7 @@ import { ApiError } from '../../lib/api';
 import { useLoad } from '../../lib/data';
 import { back, go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
-import { useMap, usePins } from '../../map/controller';
+import { useMap, usePins, visible } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { type BodyFact, type BodyObject, getObject, type Photo, say } from './api';
@@ -82,12 +82,17 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
   const across = typeof facts.diameter_m?.value === 'number' ? facts.diameter_m.value : null;
   const zoom = zoomOn(across, radius);
   usePins([{ key: 'object', position, label: name, kind: 'pin', icon: kindIcon(data.class) }]);
-  // Opened by a link, or by a press on something that is already in sight: the map moves in the first case only.
+  // Opened by a link, or by a press on the map: it moves only if the place is out of sight or the sheet lies on it.
   useEffect(() => {
     if (!map || arrive(position, zoom, radius)) return;
-    const [x, y] = map.project(position);
-    const box = document.getElementById('map')!;
-    if (!(x > 0 && y > 0 && x < box.clientWidth && y < box.clientHeight)) goTo(position, zoom, radius);
+    // The sheet tells how much it covers after it has been laid out.
+    const frame = requestAnimationFrame(() => {
+      if (visible(map, position, document.getElementById('map')!.getBoundingClientRect())) return;
+      // Where one has come close already, the scale is kept.
+      const near = map.camera().zoom;
+      goTo(position, near < 4 ? zoom : near, radius);
+    });
+    return () => cancelAnimationFrame(frame);
     // Once for a card: what follows is moved by hand.
   }, [map]);
   const other = Object.entries(facts).filter(([k]) => !(ASKED as readonly string[]).includes(k) && k !== 'iau_type');

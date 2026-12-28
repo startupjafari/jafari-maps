@@ -94,6 +94,7 @@ export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
           )}
         </dl>
       )}
+      {(s || e) && <p className="muted small">{c.sky.smooth}</p>}
       {!bare && (
         <Button icon={SunMoon} onClick={() => go({ panel: 'time' })}>
           {c.sky.change}

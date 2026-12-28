@@ -229,6 +229,15 @@ test('a card tells what is known, whose it is and what is not known', async ({ p
   await expect(card.getByRole('button', { name: 'Полёт над поверхностью' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Перелёт' })).toBeVisible();
   await whole(page, 'moon-card');
+  // Opened by a link on a phone: its place is not left under the sheet.
+  await page.setViewportSize({ width: PHONE[0], height: PHONE[1] });
+  await page.reload();
+  await ready(page);
+  await expect.poll(async () => {
+    const [pin, top] = [await page.locator('.pin').first().boundingBox(), await sheet(page).boundingBox()];
+    return !!pin && !!top && pin.y > 0 && pin.y + pin.height <= top.y;
+  }).toBe(true);
+  await page.setViewportSize({ width: WIDE[0], height: WIDE[1] });
   await card.getByRole('button', { name: 'Surveyor 7' }).click();
   await expect(card.getByText('Успешная посадка')).toBeVisible();
 });

@@ -164,7 +164,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
 const dock = () => (isPhone() ? 40 : 76);
 
 /** Is the point on the part of the map that no panel covers? */
-function visible(map: JafariMap, p: LngLat, area: DOMRect): boolean {
+export function visible(map: JafariMap, p: LngLat, area: DOMRect): boolean {
   const [x, y] = map.project(p);
   const m = 48;
   return (
