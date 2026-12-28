@@ -1,24 +1,27 @@
 import { Ambience, LEVEL, moment, pace } from './atmosphere.js';
 import { BodySky, Flyover, type Led, flatPath } from './bodysky.js';
+import { finite, full } from './checks.js';
 import { type Buildings, checkSelected, flattenColors, pushBuildings } from './buildings.js';
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
 import { type FlatFlyers, flatAircraft, flatSatellites, flatShips, KINDS, kindOf, pushFlyers } from './flyers.js';
 import { Gestures } from './gestures.js';
-import { TileLoader, WorkerPool } from './loader.js';
+import { PICTURE, TileLoader, WorkerPool } from './loader.js';
 import { checkClasses } from './names.js';
+import { Company } from './neighbour.js';
 import { type FlatOverlay, flatten } from './overlay.js';
 import { type Thematic, checkThematic, isThematic, pushThematic } from './thematic.js';
 import { type FlatMoment, checkMoment, pushMoment } from './moments.js';
 import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
+import { Crossing } from './passage.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
-import { type FlatLayer, checkLayer, frameQuery, heightZooms, pushBody, pushHeights, radiusOf, sameFiles } from './planet.js';
+import { type FlatLayer, checkLayer, frameQuery, heightZooms, pushBody, pushHeights, radiusOf, sameFiles, worldOf } from './planet.js';
 import { type PlayOptions, Player, type Stage, checkShots } from './play.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
-  AircraftFix, Atmosphere, BodyInSky, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, SunVector, Theme, Waypoint, WindField,
+  AircraftFix, Atmosphere, BodyInSky, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions, Neighbour, NeighbourSpot,
+  Overlay, OverlayHit, Padding, Palette, Passage, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, SunVector, Theme, TravelOptions, Waypoint, WindField, WorldId,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -70,18 +73,9 @@ export async function createMap(options: MapOptions): Promise<JafariMap> {
   return map;
 }
 
-function full(p: number | Padding | undefined): Required<Padding> {
-  if (typeof p === 'number') return { top: p, right: p, bottom: p, left: p };
-  return { top: p?.top ?? 0, right: p?.right ?? 0, bottom: p?.bottom ?? 0, left: p?.left ?? 0 };
-}
-
 function qualityOf(p: Profile) {
   if (!Object.hasOwn(QUALITY_OF, p)) throw new TypeError(`Unknown profile: ${String(p)}`);
   return QUALITY_OF[p];
-}
-
-function finite(...values: number[]): void {
-  if (!values.every(Number.isFinite)) throw new TypeError('A coordinate or camera value is not a finite number');
 }
 
 function share(v: number): number {
@@ -97,7 +91,7 @@ class WebMap implements JafariMap {
   private readonly markerLayer = document.createElement('div');
   private readonly handlers: Handlers = {
     load: new Set(), idle: new Set(), move: new Set(), moveend: new Set(), click: new Set(), dblclick: new Set(), contextmenu: new Set(),
-    hover: new Set(), error: new Set(),
+    hover: new Set(), bodyhover: new Set(), neighbour: new Set(), error: new Set(),
   };
   private readonly look: Look;
   private readonly sharpness: Sharpness;
@@ -110,7 +104,11 @@ class WebMap implements JafariMap {
   private readonly ambience: Ambience;
   private gestures: Gestures | null = null;
   private readonly bodySky: BodySky;
+  private readonly company: Company;
+  private bodyHovered: WorldId | null = null;
   private show: Led | null = null;
+  /** On the way to another map: nobody hears of this one. */
+  private away = false;
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
   private size = { width: 1, height: 1, ratio: 1 };
@@ -203,6 +201,12 @@ class WebMap implements JafariMap {
     }
     o.container.append(this.box);
     this.bodySky = new BodySky(o.dataset.body?.id ?? '');
+    this.company = new Company(worldOf(o.dataset), {
+      engine: () => (this.dead || this.recovering ? null : (this.engine ?? null)),
+      wake: () => this.engine && this.wake(),
+      decode: async (file) => (await this.pool.prepare(PICTURE, file, -1, 0)).prepared,
+      changed: (s) => this.emit('neighbour', s),
+    });
     this.ambience = new Ambience(this.box, { engine: () => (this.dead || this.recovering ? null : (this.engine ?? null)), wake: () => this.engine && this.wake() });
   }
 
@@ -275,8 +279,11 @@ class WebMap implements JafariMap {
         wake: () => this.wake(),
         pivot: () => this.pivot(),
         reducedMotion: () => this.reduced,
-        tap: (kind, at, e, touch) =>
-          this.emit(kind, { lngLat: this.unproject(at), point: at, features: this.queryFeatures(at, touch ? 12 : 4), originalEvent: e }),
+        tap: (kind, at, e, touch) => {
+          const body = this.company.hit(at, touch);
+          const features = body ? [] : this.queryFeatures(at, touch ? 12 : 4);
+          this.emit(kind, { lngLat: this.unproject(at), point: at, features, ...(body && { body }), originalEvent: e });
+        },
         hover: (at) => this.hoverMoved(at),
         moveEnd: () => this.wake(),
       });
@@ -337,6 +344,7 @@ class WebMap implements JafariMap {
     for (const [id, v] of l.overlayOpacity) this.pushOpacity(engine, id, v);
     this.ambience.push(engine);
     if (radiusOf(this.o.dataset)) this.bodySky.push(engine);
+    if (this.company.get()) this.company.push(engine);
     if (l.compare !== null) engine.set_compare(l.compare);
     // After the camera, whose movements end them.
     engine.set_spin(l.spin);
@@ -471,6 +479,7 @@ class WebMap implements JafariMap {
 
   private report(): void {
     for (const m of this.markers) m.update();
+    this.company.look(this.engine);
     const c = this.camera();
     // The engine ends it with any other movement.
     this.look.spin = this.engine.spin();
@@ -518,7 +527,7 @@ class WebMap implements JafariMap {
   }
 
   private emit<E extends keyof MapEvents>(e: E, v: MapEvents[E]): void {
-    if (this.dead) return;
+    if (this.dead || (this.away && e !== 'error')) return;
     for (const f of [...this.handlers[e]]) {
       try {
         f(v);
@@ -534,10 +543,17 @@ class WebMap implements JafariMap {
   private hoverMoved(at: Point | null): void {
     this.hoverAt = at;
     clearTimeout(this.hoverTimer);
+    const body = at && !this.moving ? this.company.hit(at, false) : null;
+    if (body !== this.bodyHovered) {
+      this.bodyHovered = body;
+      this.emit('bodyhover', body);
+      if (body) this.point(true);
+    }
     if (!at) {
       this.point(false);
       return this.setHover(null);
     }
+    if (body) return this.setHover(null);
     // Rests for a moment, so that crossing the map costs nothing.
     this.hoverTimer = setTimeout(() => {
       if (this.dead || this.recovering || this.moving || !this.hoverAt) return;
@@ -876,6 +892,124 @@ class WebMap implements JafariMap {
     const old = this.bodySky.ids();
     this.bodySky.setBody(b);
     if (radiusOf(this.o.dataset)) this.set((e) => this.bodySky.pushBodies(e, old));
+  }
+
+  setNeighbour(n: Neighbour | null): void {
+    this.company.set(n);
+  }
+
+  neighbour(): NeighbourSpot | null {
+    return this.company.at();
+  }
+
+  travelTo(o: TravelOptions): Passage {
+    if (this.dead || this.broken || !this.engine) throw new Error('The map cannot be drawn');
+    if (this.away) throw new Error('The map is on its way to another world already');
+    if (this.film) throw new Error('The map is being recorded');
+    const id = worldOf(o.dataset);
+    if (!id) throw new TypeError(`Unknown world: ${String(o.dataset.body?.id)}`);
+    const c = o.camera;
+    finite(...c.center, c.zoom, c.bearing, c.pitch);
+    // Checks that it is another one.
+    if (this.company.get()?.id !== id) this.company.set({ id });
+    const { baseUrl, apiKey, backend, container, attribution, interactive, reducedMotion } = this.o;
+    const { quality, theme, language } = this.look;
+    const next = new WebMap({
+      baseUrl, theme, language,
+      ...(apiKey !== undefined && { apiKey }), ...(backend !== undefined && { backend }), ...(attribution !== undefined && { attribution }),
+      ...(interactive !== undefined && { interactive }), ...(reducedMotion !== undefined && { reducedMotion }),
+      ...(o.options?.profile === undefined && { quality }),
+      ...o.options,
+      container, dataset: o.dataset, center: [...c.center], zoom: c.zoom, bearing: c.bearing, pitch: c.pitch,
+    });
+    this.show?.stop();
+    this.engine.stop();
+    this.moving = false;
+    this.hoverMoved(null);
+    this.emit('neighbour', null);
+    const focused = this.box.contains(document.activeElement);
+    this.away = true;
+    this.aside(true);
+    next.aside(true);
+    next.box.style.opacity = '0';
+    const { width: w, height: h } = this.size;
+    const at = this.camera();
+    let ready = false;
+    let trouble: unknown = new Error('The other world did not load');
+    let descends = false;
+    const still = this.reduced || this.look.projection !== 'globe';
+    const way = new Crossing({
+      engine: () => this.engine,
+      wake: () => this.wake(),
+      from: [...at.center, at.zoom, at.bearing, at.pitch],
+      guess: [w / 2, h / 2, Math.min(w, h) * 0.38, 0.24, c.center[0], c.center[1], c.bearing, 0],
+      still,
+    }, {
+      engine: () => (ready && !next.dead && !next.recovering ? next.engine : null),
+      loaded: () => next.announced,
+      veil: (v) => void (next.box.style.opacity = String(v)),
+    });
+    this.show = way;
+    const off = new AbortController();
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      way.back();
+    }, { signal: off.signal, capture: true });
+    void next.start().then(() => {
+      if (next.dead) return;
+      o.prepare?.(next);
+      const old = this.company.get();
+      const own = worldOf(this.o.dataset);
+      // This world becomes the ball there.
+      if (own && old && !next.company.get()) next.company.set({ ...old, id: own });
+      // The way ends at a whole globe; what is nearer comes after it.
+      const low = still ? 0 : next.engine.passage_depth(Float64Array.of(...c.center, c.zoom, c.bearing, c.pitch));
+      descends = low > 0.3 || (!still && c.pitch > 0);
+      if (descends) {
+        next.engine.jump(...c.center, c.zoom - low, c.bearing, 0);
+        next.prepare([c]);
+      }
+      ready = true;
+    }).catch((e: unknown) => {
+      trouble = e;
+      way.fail();
+    });
+    next.on('error', (e) => {
+      if (e.code !== 'unsupported') return;
+      trouble = new Error(e.message);
+      way.fail();
+    });
+    const done = way.end.then((how) => {
+      off.abort();
+      if (this.show === way) this.show = null;
+      if (how === 'there') {
+        next.aside(false);
+        next.box.style.opacity = '';
+        if (focused) next.box.focus({ preventScroll: true });
+        this.destroy();
+        if (descends) next.flyTo(c);
+        return next;
+      }
+      next.destroy();
+      this.away = false;
+      if (this.dead) return null;
+      this.aside(false);
+      if (focused) this.box.focus({ preventScroll: true });
+      this.emit('neighbour', this.neighbour());
+      this.wake();
+      if (how === 'failed') throw trouble;
+      return null;
+    });
+    return { done, back: () => way.back() };
+  }
+
+  /** One of two maps in a container: nobody can touch or focus it, and its markers and credits are not seen. */
+  private aside(on: boolean): void {
+    this.box.inert = on;
+    this.markerLayer.style.opacity = on ? '0' : '';
+    this.markerLayer.style.transition = 'opacity 200ms';
   }
 
   flight(path: readonly Waypoint[]): Playback {
@@ -1253,6 +1387,7 @@ class WebMap implements JafariMap {
     this.off.abort();
     this.observer?.disconnect();
     this.ambience.close();
+    this.company.close();
     this.gestures?.close();
     for (const p of this.pictures.values()) p.close();
     this.pictures.clear();

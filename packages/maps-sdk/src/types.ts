@@ -593,7 +593,49 @@ export interface MapPointerEvent {
   point: [number, number];
   /** What is under the pointer, topmost first. */
   features: PickedFeature[];
+  /** The pointer is on another world: the ball of `setNeighbour`, or the same body on the sky of `setBodyInSky`. `features` is empty then. */
+  body?: WorldId;
   originalEvent: Event;
+}
+
+/** Worlds that can be seen from each other. */
+export type WorldId = 'earth' | 'moon';
+
+export interface Neighbour {
+  id: WorldId;
+  /** How the Sun, the Earth and the Moon stand: a date, or ms since 1970, from 1900 to 2099. Default: the moment of the call. */
+  time?: Date | number;
+  /** CSS pixels at the edges of the map that are covered by panels: the ball stays out of there. */
+  padding?: Padding;
+}
+
+export interface NeighbourSpot {
+  id: WorldId;
+  /** CSS pixels from the top left corner of the container. */
+  x: number;
+  y: number;
+  radius: number;
+  /** False: the size and the place are not true, only the phase, the side and the light are; say so near the map. True: a body on the sky of `setBodyInSky`. */
+  toScale: boolean;
+}
+
+export interface TravelOptions {
+  /** Of the world to go to. */
+  dataset: DatasetInfo;
+  /** Where to arrive. The way ends where the whole globe is seen; a nearer camera is flown to right after `done`. */
+  camera: Camera;
+  /** For the new map. The container, address, key, language, theme, quality and backend are those of this map unless given. */
+  options?: Partial<Omit<MapOptions, 'container' | 'dataset' | 'center' | 'zoom' | 'bearing' | 'pitch'>>;
+  /** Called once, before the first frame of the new map: layers, projection, the Sun. Its neighbour is this world, unless it is set here. */
+  prepare?(map: JafariMap): void;
+}
+
+/** A way to another world. */
+export interface Passage {
+  /** The new map; the old one is destroyed then. `null`: back on the old map. Rejects when the new map cannot be shown, and the old one is back. */
+  readonly done: Promise<JafariMap | null>;
+  /** The same way back, from any moment before `done`. The Escape key does the same. */
+  back(): void;
 }
 
 export interface MapEvents {
@@ -608,6 +650,10 @@ export interface MapEvents {
   contextmenu: MapPointerEvent;
   /** The pointer rests on another feature; `null` when it leaves. Mouse only. */
   hover: PickedFeature | null;
+  /** The pointer has come to another world, see `MapPointerEvent.body`; `null` when it leaves. Mouse only. */
+  bodyhover: WorldId | null;
+  /** Another world is seen at another place; `null`: none is. */
+  neighbour: NeighbourSpot | null;
   error: MapError;
 }
 
@@ -762,6 +808,19 @@ export interface JafariMap {
   setReliefShadows(on: boolean): void;
   /** Shows one other body on the sky of this one, for example the Earth over the Moon; `null` takes it away. */
   setBodyInSky(b: BodyInSky | null): void;
+  /**
+   * Shows the Moon beside the Earth or the Earth beside the Moon, as a ball in a corner that is large enough to be pressed. Only while the
+   * whole globe is seen; near the ground it fades away, and never on a flat map. Its picture comes with this package. `null` removes it.
+   */
+  setNeighbour(n: Neighbour | null): void;
+  /** Another world on the screen now that can be pressed. */
+  neighbour(): NeighbourSpot | null;
+  /**
+   * Goes to another world in one movement of the camera: this globe leaves, the other one comes and becomes a new map in the same container.
+   * If that map is not ready its ball waits. Until `done` this map takes no gestures and has no events but `error`; whatever moves its camera
+   * ends the way at once. With `prefers-reduced-motion`, or from a flat map, one map dissolves into the other. A second call is an error.
+   */
+  travelTo(o: TravelOptions): Passage;
   /**
    * Flies over the ground of another body, looking ahead: first to the beginning, then along the points. With `prefers-reduced-motion`
    * the camera is at the end at once. 2..10000 points; a wrong value, or a map of the Earth, is a `TypeError`.

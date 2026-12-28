@@ -117,6 +117,18 @@ export interface Engine {
   /** Diameter in degrees, lit share 0..1, metres or NaN. */
   set_body_in_sky(id: string, lng: number, lat: number, size: number, phase: number, distance: number): void;
   remove_body_in_sky(id: string): void;
+  /** `earth` or `moon`, seconds since 1970, what is covered; `''` takes it away. */
+  set_neighbour(world: string, time: number, top: number, right: number, bottom: number, left: number): void;
+  /** False: the pixels are not a picture of a world. */
+  set_neighbour_picture(side: number, rgba: Uint8Array): boolean;
+  /** x, y, radius, 1 to scale, 0 the Earth or 1 the Moon; empty: none is seen. */
+  neighbour(): Float64Array;
+  /** x, y, radius, nearness, longitude, latitude, bearing, 1 without a Sun; empty beside a plane. */
+  globe(): Float64Array;
+  passage_depth(from: Float64Array): number;
+  /** Puts everything at a part of the way, 0..1, to where the other globe will be. */
+  passage(from: Float64Array, to: Float64Array, s: number): void;
+  leave_passage(from: Float64Array): void;
   /** Longitude, latitude and metres over the ground for every point; `k` is the part of the way, 0..1. */
   fly_over(path: Float64Array, k: number): void;
   flight_time(path: Float64Array): number;
@@ -254,6 +266,10 @@ export function standIn(camera: number[]): Engine {
     flyer: () => new Float64Array(),
     query_thematic: () => [],
     labels: () => [],
+    neighbour: () => new Float64Array(),
+    globe: () => new Float64Array(),
+    passage_depth: () => 0,
+    set_neighbour_picture: () => true,
     needs_frame: () => false,
     moving: () => false,
     // Nobody can take the camera now; a show goes on with the next engine.
