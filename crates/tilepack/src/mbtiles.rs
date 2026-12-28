@@ -462,21 +462,19 @@ mod tests {
         let columns = "zoom_level, tile_column, tile_row, tile_data";
         for bad in [
             String::new(),
-            format!(
-                "CREATE VIEW tiles AS WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n)
+            "CREATE VIEW tiles AS WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n)
                  SELECT 0 zoom_level, 0 tile_column, 0 tile_row, x'00' tile_data FROM n;"
-            ),
+                .into(),
             "CREATE TABLE z (a); INSERT INTO z VALUES (1);
              CREATE VIEW tiles AS SELECT 0 zoom_level, 0 tile_column, 0 tile_row,
                 zeroblob(900000000) tile_data FROM z;"
                 .into(),
             // Rows out of nothing: 1000 × 1000 × 1000.
-            format!(
-                "CREATE TABLE z (a); INSERT INTO z SELECT 1 FROM (WITH RECURSIVE n(i) AS
+            "CREATE TABLE z (a); INSERT INTO z SELECT 1 FROM (WITH RECURSIVE n(i) AS
                     (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999) SELECT i FROM n);
                  CREATE VIEW tiles AS SELECT 0 zoom_level, 0 tile_column, 0 tile_row,
                     x'00' tile_data FROM z a, z b, z c;"
-            ),
+                .into(),
             format!("CREATE TABLE tiles ({columns}); INSERT INTO tiles VALUES (2, 4, 0, x'00');"),
             format!("CREATE TABLE tiles ({columns}); INSERT INTO tiles VALUES (-1, 0, 0, x'00');"),
             format!("CREATE TABLE tiles ({columns}); INSERT INTO tiles VALUES (0, 0, 0, 'text');"),
