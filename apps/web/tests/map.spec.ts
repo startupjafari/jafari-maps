@@ -155,11 +155,11 @@ for (const [locale, sea, slow, again] of [
       answer = [503, 'timeout'];
       await page.reload();
       await expect(sheet(page).locator('.jm-state')).toContainText(slow);
-      // The same question costs the server as much again: only the reader repeats it.
+      // By the third time the server has read the roads of a long way (getRoute); after that only the reader repeats it.
       await page.waitForTimeout(3000);
-      expect(asked).toBe(2);
+      expect(asked).toBe(4);
       await sheet(page).getByRole('button', { name: again }).click();
-      await expect.poll(() => asked).toBe(3);
+      await expect.poll(() => asked).toBe(7);
     });
   });
 
