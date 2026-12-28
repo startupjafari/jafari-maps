@@ -164,7 +164,7 @@ fn operation(method: &str, uri: &str) -> Option<(String, &'static Value)> {
     let fits = |t: &str| {
         let t: Vec<_> = t.split('/').collect();
         // Whatever is left of the path is one parameter there.
-        let rest = t.last() == Some(&"{file}") && t.len() < parts.len();
+        let rest = t.contains(&"models") && t.last() == Some(&"{file}") && t.len() < parts.len();
         (rest || t.len() == parts.len())
             && t.iter().zip(&parts).all(|(t, p)| t == p || t.contains('{'))
     };
