@@ -1,22 +1,34 @@
 //! The raised ground of other bodies than the Earth. As there, pictures of the
 //! flat map from above cover it, but they are kept: while the camera moves each
 //! is used until it no longer shows what is needed, new ones are small, and only
-//! one of those that would still do is taken again in a frame. When the camera
+//! one of those that would still do is taken again in a few frames. When the camera
 //! stands they are taken once more in full, one in a frame.
 
 use super::pipe::{GRID, Maker, SLICE_SAMPLES};
 use super::raised::{Canvas, SLICES, Slice};
-use super::{Frame, Gpu, ReliefFrame, Renderer};
+use super::{Frame, Gpu, Plot, ReliefFrame, Renderer};
 use crate::camera::View;
 use crate::effects::Effects;
 use crate::picture::Side;
 use bytemuck::{Pod, Zeroable};
+use geocore::TileId;
+use std::collections::HashSet;
 
 /// Pictures of a moving map show so much more on every side, of the screen.
 pub(crate) const ROOM: f64 = 0.12;
 
+/// And so much deeper than they need to be, of their depth: a moving camera
+/// comes to the end of one before the next one starts.
+const DEEPER: f64 = 0.05;
+
+/// Frames of a moving map between two pictures that would still do.
+const REST: u32 = 3;
+
 /// The small pictures are so much smaller along a side.
 const SMALLER: u32 = 2;
+
+/// Tiles reach at least so far over the edge of the screen, pixels.
+const SLACK: f64 = 8.0;
 
 /// Points of the screen along a side that have to be in some picture.
 const POINTS: i32 = 9;
@@ -31,6 +43,8 @@ struct Uniform {
 /// A picture that was taken, and from where.
 struct Shot {
     view: View,
+    /// What the tiles were chosen for: it has more room around the screen.
+    around: View,
     slice: Slice,
     /// The state of the map it shows.
     key: u64,
@@ -52,6 +66,8 @@ pub(super) struct Draped {
     group: wgpu::BindGroup,
     shots: [Option<Shot>; SLICES],
     count: u64,
+    /// Frames since the last picture.
+    rested: u32,
     behind: bool,
 }
 
@@ -92,16 +108,105 @@ impl Shot {
         [u, v]
     }
 
+    /// Whether there were tiles at a place of a newer view. A picture is a
+    /// rectangle, but what was seen is not: its corners are empty.
+    fn tiled(&self, now: &View, at: [f64; 3]) -> bool {
+        on_screen(&self.around, moved(now, &self.around, at))
+    }
+
+    /// Places of a newer view just behind the far edge of the picture, and how
+    /// far ahead of the centre they are.
+    fn behind(&self, now: &View) -> Vec<([f64; 3], f64)> {
+        let old = &self.view;
+        let (sb, cb) = old.camera.bearing.to_radians().sin_cos();
+        let ([l, r], [n, f]) = (self.slice.across, self.slice.ahead);
+        let one = |i: i32| {
+            let a = l + (r - l) * f64::from(i) / f64::from(4 * POINTS);
+            let b = f + (f - n) * 0.001;
+            let at = [a * cb + b * sb, a * sb - b * cb];
+            let q = if old.globe > 0.0 {
+                let [x, y] = at.map(|v| v / old.radius);
+                let k = x * x + y * y;
+                // Behind the edge of the globe there is nothing.
+                (k < 1.0).then(|| [x, y, -k / (1.0 + (1.0 - k).sqrt())])?
+            } else {
+                [at[0], at[1], 0.0]
+            };
+            let q = moved(old, now, q);
+            on_screen(now, q).then(|| (q, ahead(now, q)))
+        };
+        (0..=4 * POINTS).filter_map(one).collect()
+    }
+
     fn alike(&self, now: &View) -> bool {
         let old = &self.view;
         old.globe == now.globe && old.space == now.space && old.viewport == now.viewport
     }
 }
 
+/// How many times larger the cells of the neighbours are: on the left, above,
+/// on the right, below. Never less than 1.
+pub(super) fn coarser(plots: &[Plot]) -> Vec<[f32; 4]> {
+    let all: HashSet<TileId> = plots.iter().map(|p| p.place.id).collect();
+    let one = |p: &Plot| {
+        let TileId { z, x, y } = p.place.id;
+        let last = (1u32 << z) - 1;
+        let around = |x: u32| x & last;
+        [
+            Some((around(x.wrapping_sub(1)), y)),
+            y.checked_sub(1).map(|y| (x, y)),
+            Some((around(x + 1), y)),
+            (y < last).then_some((x, y + 1)),
+        ]
+        .map(|to| {
+            let Some((x, y)) = to else { return 1.0 };
+            let up = |n: u8| TileId {
+                z: z - n,
+                x: x >> n,
+                y: y >> n,
+            };
+            // A tile has 64 cells: more than so many cannot be one of theirs.
+            let n = (0..=z.min(6)).find(|n| all.contains(&up(*n)));
+            f32::from(1u8 << n.unwrap_or(0))
+        })
+    };
+    plots.iter().map(one).collect()
+}
+
+/// The same place of the ground in another view, as the shader has it.
+fn moved(from: &View, to: &View, at: [f64; 3]) -> [f64; 3] {
+    if from.globe > 0.0 {
+        let (a, b) = (from.axes(), to.axes());
+        let up = [at[0], at[1], at[2] + 1.0];
+        let v = [0, 1, 2].map(|n| (0..3).map(|k| up[k] * a[k][n]).sum::<f64>());
+        let q = b.map(|b| (0..3).map(|n| b[n] * v[n]).sum::<f64>());
+        [q[0], q[1], q[2] - 1.0]
+    } else {
+        let [x, y] = to.local(from.world([at[0], at[1]]));
+        [x, y, 0.0]
+    }
+}
+
+/// Whether the ground at such a place can be on the screen, low or high.
+fn on_screen(view: &View, at: [f64; 3]) -> bool {
+    let unit = if view.globe > 0.0 { view.radius } else { 1.0 };
+    let q = at.map(|v| v * unit);
+    let size = [view.viewport.width, view.viewport.height];
+    let s = (view.relief()).map(|z| view.to_screen([q[0], q[1], q[2] + z]));
+    s.iter().all(|s| s[2] > 0.0)
+        && (0..2).all(|k| s[0][k].max(s[1][k]) > -SLACK && s[0][k].min(s[1][k]) < size[k] + SLACK)
+}
+
+/// How far ahead of the centre such a place is, pixels.
+fn ahead(view: &View, at: [f64; 3]) -> f64 {
+    let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
+    let unit = if view.globe > 0.0 { view.radius } else { 1.0 };
+    (at[0] * sb - at[1] * cb) * unit
+}
+
 /// Places of the ground on the screen as the shader has them, and how far ahead
 /// of the centre they are.
 fn places(view: &View) -> Vec<([f64; 3], f64)> {
-    let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
     let (w, h) = (view.viewport.width, view.viewport.height);
     let mut out = Vec::new();
     for z in view.relief() {
@@ -120,8 +225,7 @@ fn places(view: &View) -> Vec<([f64; 3], f64)> {
                         _ => continue,
                     }
                 };
-                let unit = if view.globe > 0.0 { view.radius } else { 1.0 };
-                out.push((at, (at[0] * sb - at[1] * cb) * unit));
+                out.push((at, ahead(view, at)));
             }
         }
     }
@@ -232,6 +336,7 @@ impl Draped {
             group,
             shots: [const { None }; SLICES],
             count: 0,
+            rested: 0,
             behind: false,
         }
     }
@@ -265,19 +370,39 @@ impl Draped {
             let s = s.as_ref().filter(|s| s.alike(f.view))?;
             Some(s.rows(f.view))
         });
-        for (at, ahead) in places(f.view) {
-            let there = rows.iter().flatten().any(|rows| {
-                rows.iter().all(|r| {
-                    let v = r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3];
-                    (0.001..=0.999).contains(&v)
+        // As the shader chooses.
+        let taken = |at: [f64; 3]| {
+            rows.iter().position(|rows| {
+                rows.is_some_and(|rows| {
+                    rows.iter().all(|r| {
+                        let v = r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3];
+                        (0.002..=0.998).contains(&v)
+                    })
                 })
-            });
-            if !there {
-                let i = fresh.iter().position(|s| ahead <= s.until);
-                due[i.unwrap_or(SLICES - 1)] = true;
+            })
+        };
+        let mut needed = places(f.view);
+        // Two pictures from different places may leave a gap between them; the
+        // last one ends at the horizon.
+        let shots = self.shots[..SLICES - 1].iter().zip(&rows);
+        for (s, _) in shots.filter(|(_, rows)| rows.is_some()) {
+            needed.extend(s.iter().flat_map(|s| s.behind(f.view)));
+        }
+        // Farther than any new picture would reach one is of no use.
+        let last = fresh[SLICES - 1].until;
+        for (at, ahead) in needed.into_iter().filter(|n| n.1 <= last) {
+            match taken(at) {
+                Some(i) => {
+                    let s = self.shots[i].as_ref();
+                    due[i] |= s.is_some_and(|s| !s.tiled(f.view, at));
+                }
+                None => {
+                    let i = fresh.iter().position(|s| ahead <= s.until);
+                    due[i.unwrap_or(SLICES - 1)] = true;
+                }
             }
         }
-        if !due.contains(&true) {
+        if !due.contains(&true) && self.rested + 1 >= REST {
             let stale =
                 (0..SLICES).filter(|i| self.shots[*i].as_ref().is_none_or(|s| s.key != key));
             let oldest = stale.min_by_key(|i| self.shots[*i].as_ref().map_or(0, |s| s.number));
@@ -313,8 +438,14 @@ impl Renderer {
         } else {
             f.view.clone()
         };
-        let slices = Slice::all(&view);
+        let mut slices = Slice::all(&view);
+        if small {
+            for s in &mut slices {
+                s.ahead[1] += (s.ahead[1] - s.ahead[0]) * DEEPER;
+            }
+        }
         let due = d.due(f, key, &slices);
+        d.rested = if due.contains(&true) { 0 } else { d.rested + 1 };
         for (i, slice) in slices.into_iter().enumerate() {
             if !due[i] {
                 continue;
@@ -335,6 +466,7 @@ impl Renderer {
             d.count += 1;
             d.shots[i] = Some(Shot {
                 view: f.view.clone(),
+                around: view.clone(),
                 slice,
                 key,
                 small,
@@ -415,6 +547,71 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_good_only_where_it_had_tiles() {
+        for projection in [Projection::Globe, Projection::Mercator] {
+            let old = view(projection, 10.0, 7.0, 15.0);
+            let s = Shot {
+                around: old.wider(ROOM),
+                slice: Slice::all(&old).into_iter().next().unwrap(),
+                view: old.clone(),
+                key: 1,
+                small: true,
+                number: 1,
+            };
+            let all = |v: &View| places(v).iter().all(|(at, _)| s.tiled(v, *at));
+            assert!(all(&old), "{projection:?}: the same view");
+            assert!(all(&view(projection, 10.1, 7.0, 15.0)), "a small step");
+            assert!(!all(&view(projection, 13.0, 7.0, 15.0)), "a large one");
+            assert!(!all(&view(projection, 10.0, 7.0, 60.0)), "a turn");
+        }
+    }
+
+    #[test]
+    fn an_edge_knows_the_larger_cells_beside_it() {
+        let ids = [(2, 0, 1), (3, 2, 2), (3, 7, 2), (4, 6, 4), (2, 2, 1)];
+        let plots: Vec<Plot> = ids
+            .map(|(z, x, y)| Plot {
+                place: crate::cover::Placement {
+                    id: TileId { z, x, y },
+                    wrap: 0,
+                },
+                tile: None,
+                window: [0.0; 3],
+            })
+            .into();
+        let c = coarser(&plots);
+        assert_eq!(c[1], [2.0, 1.0, 1.0, 1.0], "beside the first one");
+        assert_eq!(c[2], [1.0, 1.0, 2.0, 1.0], "around the world");
+        assert_eq!(c[3], [2.0, 1.0, 1.0, 1.0], "beside the second one");
+        assert_eq!([c[0], c[4]], [[1.0; 4]; 2], "the largest ones do not bend");
+    }
+
+    #[test]
+    fn a_gap_between_two_pictures_is_found() {
+        for projection in [Projection::Globe, Projection::Mercator] {
+            let now = view(projection, 10.0, 7.0, 15.0);
+            let [first, second, ..] = Slice::all(&now);
+            let s = Shot {
+                around: now.clone(),
+                view: now.clone(),
+                slice: first,
+                key: 1,
+                small: true,
+                number: 1,
+            };
+            let behind = s.behind(&now);
+            assert!(!behind.is_empty(), "{projection:?}");
+            for (at, far) in behind {
+                let [_, v] = s.rows(&now);
+                let v = v[0] * at[0] + v[1] * at[1] + v[2] * at[2] + v[3];
+                // Out of this one, but in the next one of the same view.
+                assert!((-0.002..0.0).contains(&v), "{projection:?} {v}");
+                assert!(second.ahead[0] < far && far < second.ahead[1]);
+            }
+        }
+    }
+
+    #[test]
     fn an_old_picture_is_put_where_it_was_taken() {
         for (projection, zoom) in [
             (Projection::Globe, 5.0),
@@ -426,6 +623,7 @@ mod tests {
             let now = view(projection, 10.0 + step, zoom + 0.2, 21.0);
             let slice = Slice::all(&old).into_iter().next().unwrap();
             let s = Shot {
+                around: old.clone(),
                 view: old,
                 slice,
                 key: 1,

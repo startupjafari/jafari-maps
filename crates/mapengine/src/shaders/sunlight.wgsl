@@ -9,7 +9,8 @@
 struct Night {
     // Angles from the corner of the net to the centre of the map, 1 / size of the whole texture in these angles.
     net: vec4f,
-    // Used part of the texture; 1 when the net goes all the way around; 1 when there is a net.
+    // Used part of the texture; 1 when the net goes all the way around; 1 when there is a net, 2 when its texels are larger
+    // than pixels.
     span: vec4f,
     // Angle of the first texel and of a step, radius of the body in metres, side of the texture in texels.
     bake: vec4f,
@@ -66,29 +67,39 @@ fn smoothed(uv: vec2f, texel: vec2f) -> f32 {
     return mix(top, bottom, low.y);
 }
 
-// Share of the Sun that is seen from the ground there. `high` is the sine of its height over a level horizon.
-fn shines(at: vec3f, high: f32) -> f32 {
-    let level = smoothstep(-SUN_HALF, SUN_HALF, high);
+fn lit_level(high: f32) -> f32 {
+    return smoothstep(-SUN_HALF, SUN_HALF, high);
+}
+
+// Share of the Sun that is seen from the ground there, `angles` as in `from_centre`. `high` is the sine of its height over a level horizon.
+fn shines(angles: vec2f, high: f32) -> f32 {
+    let level = lit_level(high);
     if night.span.w <= 0.0 {
         return level;
     }
-    var uv = (from_centre(at) + night.net.xy) * night.net.zw;
-    if night.span.z > 0.0 {
-        uv.y = fract(uv.y / night.span.y) * night.span.y;
-    }
+    let uv = (angles + night.net.xy) * night.net.zw;
     let texel = 1.0 / vec2f(textureDimensions(field));
-    let inside = min(uv, night.span.xy - uv) / texel;
+    var v = uv.y;
+    if night.span.z > 0.0 {
+        v = fract(v / night.span.y) * night.span.y;
+    }
+    let inside = min(vec2f(uv.x, v), night.span.xy - vec2f(uv.x, v)) / texel;
     let sure = clamp(min(inside.x, select(inside.y, 1.0, night.span.z > 0.0)), 0.0, 1.0);
-    let found = smoothed(uv, texel);
+    // Texels smaller than pixels have no steps to smooth.
+    var found = 0.0;
+    if night.span.w > 1.5 {
+        found = smoothed(uv, texel);
+    } else {
+        found = open_at(uv, texel);
+    }
     return mix(level, found, sure);
 }
 
 // Of the light that comes from straight above. The law of Lommel and Seeliger, seen from above: dust does not darken towards
 // the terminator as paper does.
-fn sunlit(at: vec3f, slope_there: vec2f, along: vec2f) -> f32 {
-    let high = dot(vec3f(at.xy, 1.0 + at.z), g.sun.xyz);
+fn sunlit(share: f32, high: f32, slope_there: vec2f, along: vec2f) -> f32 {
     let on = max(dot(vec3f(-slope_there, 1.0), vec3f(along, high)), 0.0) / sqrt(1.0 + dot(slope_there, slope_there));
-    let light = shines(at, high) * 2.0 * on / (1.0 + on);
+    let light = share * 2.0 * on / (1.0 + on);
     return pow(LEFT + (1.0 - LEFT) * light, 1.0 / 2.2);
 }
 
@@ -99,17 +110,18 @@ struct LitOut {
     @location(2) at: vec2f,
     @location(3) turned: vec3f,
     @location(4) along: vec2f,
+    @location(5) angles: vec2f,
 }
 
 // Over a tile of the heights.
 @vertex
 fn vs_lit(@location(0) pos: vec4i) -> LitOut {
-    let p = vec2f(pos.xy);
+    let p = clamp(vec2f(pos.xy), draw.clip.xy, draw.clip.zw);
     let on = draw.offset + p * draw.scale;
     let seen = place(on, 0.0);
     let t = turned(on);
     return LitOut(seen.clip, draw.relief.xy + p * draw.relief.z, seen.facing, on, t.at,
-        vec2f(dot(t.east, g.sun.xyz), dot(t.south, g.sun.xyz)));
+        vec2f(dot(t.east, g.sun.xyz), dot(t.south, g.sun.xyz)), from_centre(t.at));
 }
 
 @fragment
@@ -117,7 +129,18 @@ fn fs_lit(in: LitOut) -> @location(0) vec4f {
     if in.facing < 0.0 || (g.more.w > 1.5 && !beyond(in.at)) {
         discard;
     }
-    return vec4f(0.0, 0.0, 0.0, sunlit(in.turned, slope(in.uv), in.along));
+    // Where the net goes all the way around the angle jumps somewhere: not between two corners of a cell.
+    var angles = in.angles;
+    if night.span.z > 0.0 {
+        angles = from_centre(in.turned);
+    }
+    let high = dot(vec3f(in.turned.xy, 1.0 + in.turned.z), g.sun.xyz);
+    return vec4f(0.0, 0.0, 0.0, sunlit(shines(angles, high), high, slope(in.uv), in.along));
+}
+
+fn level_light(at: vec3f) -> f32 {
+    let high = dot(vec3f(at.xy, 1.0 + at.z), g.sun.xyz);
+    return sunlit(lit_level(high), high, vec2f(0.0), vec2f(0.0));
 }
 
 struct ScreenOut {
@@ -131,7 +154,7 @@ fn vs_whole(@builtin(vertex_index) i: u32) -> ScreenOut {
     return ScreenOut(vec4f(p * 2.0 - 1.0, 0.5, 1.0), vec2f(p.x, 1.0 - p.y));
 }
 
-// Over everything first: where there are no heights, and between the tiles.
+// Over everything first: where there are no heights, and between the tiles. Without heights there are no shadows either.
 @fragment
 fn fs_globe(in: ScreenOut) -> @location(0) vec4f {
     let r = g.globe.y;
@@ -167,7 +190,7 @@ fn fs_globe(in: ScreenOut) -> @location(0) vec4f {
             at = turned(g.eye.xy - ray.xy * g.eye.z / min(ray.z, -1e-3)).at;
         }
     }
-    return vec4f(0.0, 0.0, 0.0, mix(1.0, sunlit(at, vec2f(0.0), vec2f(0.0)), there));
+    return vec4f(0.0, 0.0, 0.0, mix(1.0, level_light(at), there));
 }
 
 // The colours are multiplied by the opacity, which becomes whole again.

@@ -1,12 +1,13 @@
 //! Loaded terrain tiles and what the current view needs of them.
 
-use crate::camera::{View, World};
+use crate::camera::{Camera, Space, View, Viewport, World};
 use crate::contour;
 use crate::cover::{Coverage, Piece, Placement, cover, resolve};
 use crate::engine::POLAR_OVERVIEW;
 use crate::render::{GpuTerrain, Plot, Renderer};
 use crate::terrain::Terrain;
 use geocore::TileId;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -56,6 +57,19 @@ pub struct Store {
     /// of a polar frame.
     pub detail: Option<Coverage>,
     pub tiles: HashMap<TileId, Slot>,
+    /// The last answer of [`Store::places`]: it is asked for twice a frame.
+    chosen: RefCell<Option<(Chosen, Vec<Placement>)>>,
+}
+
+/// What a choice of places depends on.
+#[derive(Clone, Debug, PartialEq)]
+struct Chosen {
+    camera: Camera,
+    viewport: Viewport,
+    space: Space,
+    peaks: [f64; 2],
+    caps: bool,
+    everywhere: bool,
 }
 
 fn up(id: TileId, levels: u8) -> TileId {
@@ -78,6 +92,7 @@ impl Store {
             data,
             detail: None,
             tiles: HashMap::new(),
+            chosen: RefCell::default(),
         }
     }
 
@@ -113,8 +128,21 @@ impl Store {
             max_zoom: self.data.max_zoom + DEEPER,
             ..self.data
         };
+        let now = Chosen {
+            camera: view.camera,
+            viewport: view.viewport,
+            space: view.space,
+            peaks: view.peaks(),
+            caps: view.caps,
+            everywhere,
+        };
+        let mut chosen = self.chosen.borrow_mut();
+        if let Some((_, list)) = chosen.as_ref().filter(|c| c.0 == now) {
+            return list.clone();
+        }
         let mut list = cover(view, &deep);
         list.retain(|p| everywhere || self.data.touches(p.id));
+        *chosen = Some((now, list.clone()));
         list
     }
 

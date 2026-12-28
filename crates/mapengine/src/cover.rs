@@ -1,6 +1,6 @@
 //! Which tiles a view needs.
 
-use crate::camera::{FAR, MAX_PITCH, View, World};
+use crate::camera::{FAR, MAX_PITCH, NET, View, World};
 use geocore::TileId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -80,6 +80,28 @@ pub(crate) fn near_axis(id: TileId) -> bool {
     let far = |a: f64, at: f64| (at - (at.clamp(a, a + 1.0 / n))).abs();
     let dx = [0.0, 0.5, 1.0].map(|at| far(x, at));
     dx.into_iter().fold(1.0, f64::min).hypot(far(y, 0.5)) < REACH
+}
+
+/// The part of such a tile that lies there, in its units.
+#[cfg(feature = "render")]
+pub(crate) fn axis_part(id: TileId) -> [f32; 4] {
+    const REACH: f64 = 6.0 / 360.0;
+    let n = f64::from(1u32 << id.z);
+    let corner = [f64::from(id.x) / n, f64::from(id.y) / n];
+    let mut out = [4096f32, 4096.0, 0.0, 0.0];
+    for x in [0.0, 0.5, 1.0] {
+        let part = [0, 1].map(|k| {
+            let at = [x, 0.5][k];
+            [at - REACH, at + REACH].map(|v| ((v - corner[k]) * n * 4096.0).clamp(0.0, 4096.0))
+        });
+        if part.iter().all(|p| p[0] < p[1]) {
+            for k in 0..2 {
+                out[k] = out[k].min(part[k][0] as f32);
+                out[k + 2] = out[k + 2].max(part[k][1] as f32);
+            }
+        }
+    }
+    out
 }
 
 /// Corner and side of a tile in local pixels of the view.
@@ -253,21 +275,14 @@ pub(crate) fn from_above(view: &View, p: Placement) -> Option<[[f64; 2]; 2]> {
     let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
     let (o, side) = local_rect(view, p);
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-    for j in 0..=4 {
-        for i in 0..=4 {
-            let at = [
-                o[0] + side * f64::from(i) / 4.0,
-                o[1] + side * f64::from(j) / 4.0,
-            ];
-            let q = view.bend(at, 0.0).0;
-            if q[2] < -view.radius {
-                continue;
-            }
-            let q = [q[0] * cb + q[1] * sb, q[0] * sb - q[1] * cb];
-            for k in 0..2 {
-                lo[k] = lo[k].min(q[k]);
-                hi[k] = hi[k].max(q[k]);
-            }
+    for q in view.bend_net(o, side).0 {
+        if q[2] < -view.radius {
+            continue;
+        }
+        let q = [q[0] * cb + q[1] * sb, q[0] * sb - q[1] * cb];
+        for k in 0..2 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
         }
     }
     // Between the points of the net the sides bend out a little.
@@ -307,21 +322,14 @@ pub(crate) fn overlaps(quad: &[[f64; 2]; 4], o: [f64; 2], side: f64) -> bool {
 /// Whether a tile of an exact sphere can be on the screen. Never false for one
 /// that is: at any zoom the map may lie inside of the largest tiles, where no
 /// net of points would find it.
-fn on_sphere(view: &View, o: [f64; 2], side: f64) -> bool {
-    let at = |i: i32, j: i32| {
-        let p = [
-            o[0] + side * f64::from(i) / 4.0,
-            o[1] + side * f64::from(j) / 4.0,
-        ];
-        view.bend(p, 0.0).0
-    };
+fn on_sphere(view: &View, net: &[[f64; 3]; NET * NET]) -> bool {
     let far = |a: [f64; 3], b: [f64; 3]| {
         let d = [0, 1, 2].map(|k| a[k] - b[k]);
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
     };
-    let mid = at(2, 2);
-    let rim = (0..=4).flat_map(|i| [(i, 0), (i, 4), (0, i), (4, i)]);
-    let wide = rim.map(|(i, j)| far(at(i, j), mid)).fold(0.0, f64::max) * 1.05;
+    let mid = net[NET * NET / 2];
+    let rim = (0..NET * NET).filter(|k| [k % NET, k / NET].iter().any(|i| i % (NET - 1) == 0));
+    let wide = rim.map(|k| far(net[k], mid)).fold(0.0, f64::max) * 1.05;
     let [low, high] = view.peaks();
     let room = wide + low.abs().max(high.abs()) + 8.0;
     if view.globe >= 1.0 {
@@ -377,24 +385,29 @@ fn on_globe(view: &View, o: [f64; 2], side: f64) -> bool {
 /// How many zooms finer than at the centre a tile of a sphere is needed. Towards
 /// the poles of the frame its tiles are ever smaller, and far away they look
 /// smaller still.
-fn detail(view: &View, o: [f64; 2], side: f64) -> f64 {
+fn detail(
+    view: &View,
+    o: [f64; 2],
+    side: f64,
+    (net, cos): &([[f64; 3]; NET * NET], [f64; NET]),
+) -> f64 {
     // The centre itself is the best place there is.
     if (0..2).all(|k| o[k] <= 0.0 && o[k] + side >= 0.0) {
         return 0.0;
     }
-    let finer = |p: [f64; 2]| {
-        let depth = view.to_screen(view.bend(p, 0.0).0)[2] / view.distance;
-        let y = view.camera.center.y + p[1] / view.world_size;
-        let cos = 1.0 / (std::f64::consts::PI * (1.0 - 2.0 * y)).cosh();
+    let finer = |q: [f64; 3], cos: f64| {
+        let depth = view.to_screen(q)[2] / view.distance;
         (cos / view.cos_lat).log2() - depth.max(1.0).log2() * 1.15
     };
-    let part = |k: i32| f64::from(k % 3) / 2.0;
-    (0..9)
-        .map(|k| [o[0] + side * part(k), o[1] + side * part(k / 3)])
-        // The place nearest to the centre of the map.
-        .chain([o.map(|v| 0f64.clamp(v, v + side))])
-        .map(finer)
-        .fold(f64::MIN, f64::max)
+    // The place nearest to the centre of the map.
+    let near = o.map(|v| 0f64.clamp(v, v + side));
+    let y = view.camera.center.y + near[1] / view.world_size;
+    let own = 1.0 / (std::f64::consts::PI * (1.0 - 2.0 * y)).cosh();
+    (0..NET * NET)
+        .step_by(2)
+        .filter(|k| (k / NET).is_multiple_of(2))
+        .map(|k| finer(net[k], cos[k / NET]))
+        .fold(finer(view.bend(near, 0.0).0, own), f64::max)
 }
 
 /// Tiles to draw, nearest to the centre first. Tiles far from the eye come
@@ -426,10 +439,11 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
         }
         let (o, side) = local_rect(view, p);
         let curved = view.globe > 0.0;
+        let net = (curved && view.exact()).then(|| view.bend_net(o, side));
         if curved {
-            let seen = match view.exact() {
-                true => p.id.z < 3 || on_sphere(view, o, side),
-                false => p.id.z <= 1 || on_globe(view, o, side),
+            let seen = match &net {
+                Some((net, _)) => p.id.z < 3 || on_sphere(view, net),
+                None => p.id.z <= 1 || on_globe(view, o, side),
             };
             if !seen {
                 continue;
@@ -443,10 +457,9 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
             .map(|c| 1.0 + ((o[0] + c[0]) * sb - (o[1] + c[1]) * cb) * pitch / view.distance)
             .fold(f64::MAX, f64::min)
             .max(1.0);
-        let finer = if view.exact() && view.globe > 0.0 {
-            detail(view, o, side)
-        } else {
-            -depth.log2() * 1.15
+        let finer = match &net {
+            Some(net) => detail(view, o, side, net),
+            None => -depth.log2() * 1.15,
         };
         let want = (view.tile_zoom + finer + 1e-9).floor();
         let max = if !data.touches(p.id) {
