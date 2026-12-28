@@ -61,7 +61,7 @@ test('drops answers of outdated queries', async ({ page }) => {
   let held = 0;
   await page.route('**/api/v1/search?*', async (route) => {
     // The short, early query answers last.
-    if (new URL(route.request().url()).searchParams.get('q') === 'апт' && route.request().url().includes('dataset=kazakhstan')) {
+    if (new URL(route.request().url()).searchParams.get('q') === 'апт' && !route.request().url().includes('dataset=moon')) {
       held++;
       await new Promise((r) => setTimeout(r, 1500));
     }
