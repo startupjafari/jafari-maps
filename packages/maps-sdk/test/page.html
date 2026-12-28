@@ -6,6 +6,9 @@
 <div id="map"></div>
 <script type="module">
   import { createMap } from '../dist/index.js';
+  /** The files of a body that `map_serve` has: `?moon=<deepest zoom of the heights>`. */
+  const whole = [-180, -90, 180, 90];
+  const frames = ['main', 'north', 'south'];
   const q = new URLSearchParams(location.search);
   const n = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
   window.events = [];
@@ -16,6 +19,10 @@
       dataset: {
         id: 'kazakhstan', version: 'dev', bbox: [46.4, 40.5, 87.4, 55.5], min_zoom: 0, max_zoom: 14,
         ...(q.has('relief') && { terrain: { max_zoom: 11, bbox: [76, 43, 78, 44] } }),
+        ...(q.has('moon') && {
+          id: 'moon', bbox: whole, max_zoom: n('deep', 12), body: { id: 'moon', radius: 1737400 }, frames,
+          terrain: { max_zoom: n('moon'), bbox: whole, frames },
+        }),
         attribution: [{ text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' }],
       },
       center: [n('lng', 76.945), n('lat', 43.238)], zoom: n('zoom', 14), pitch: n('pitch', 0), bearing: n('bearing', 0),
