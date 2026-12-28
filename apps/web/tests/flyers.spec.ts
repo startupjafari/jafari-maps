@@ -14,7 +14,7 @@ async function open(page: Page, hash: string, o: { satellites?: [number, object]
     asked.satellites++;
     const [status, json] = o.satellites ?? [200, {
       fetched: new Date().toISOString(), fresh_for: 172800, source: source('celestrak-satellites', 'CelesTrak', 'LicenseRef-CelesTrak'),
-      kinds: ['other', 'station', 'kazakhstan', 'navigation', 'weather', 'internet'], names: ['ISS (ZARYA)', 'KAZSAT-3', 'STARLINK-1'], kind: [1, 2, 5],
+      kinds: ['other', 'station', 'navigation', 'weather', 'internet'], names: ['ISS (ZARYA)', 'KAZSAT-3', 'STARLINK-1'], kind: [1, 0, 4], owners: ['ISS', 'KAZ', 'US'], owner: [0, 1, 2],
       orbits: [[25544, now, 15.49, 0.0005, 51.63, 247.4, 130.5, 325, 0.00015], [39728, now, 1.0027, 0.0002, 0.02, 90, 100, 200, 0], [44713, now, 15.06, 0.0001, 53, 100, 90, 270, 0.0001]],
     }];
     return r.fulfill({ status, json });
