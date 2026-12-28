@@ -26,6 +26,7 @@ mod metrics;
 mod nano;
 mod net;
 mod outbox;
+mod planet;
 mod pool;
 pub mod regions;
 mod routes;

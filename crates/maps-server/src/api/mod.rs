@@ -22,6 +22,7 @@ pub mod know;
 pub mod live;
 pub mod manage;
 pub mod personal;
+pub mod planets;
 pub mod reach;
 pub mod sites;
 pub mod sources;

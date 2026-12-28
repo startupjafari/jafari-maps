@@ -11,6 +11,7 @@ servers:
   - url: /
 tags:
   - name: map
+  - name: planets
   - name: search
   - name: routing
   - name: places
@@ -372,6 +373,7 @@ paths:
         - $ref: '#/components/parameters/Z'
         - $ref: '#/components/parameters/X'
         - $ref: '#/components/parameters/Y'
+        - $ref: '#/components/parameters/FrameQuery'
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
@@ -410,6 +412,7 @@ paths:
         - $ref: '#/components/parameters/Z'
         - $ref: '#/components/parameters/X'
         - $ref: '#/components/parameters/Y'
+        - $ref: '#/components/parameters/FrameQuery'
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
@@ -497,6 +500,271 @@ paths:
         '404': { $ref: '#/components/responses/E404' }
         '413': { $ref: '#/components/responses/E413' }
         '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}:
+    get:
+      tags: [planets]
+      operationId: planet
+      summary: Карта другого небесного тела
+      description: >-
+        Набор данных этого тела, слои с легендами и источниками, наличие миссий и срок таблиц неба. 404 unknown_dataset — карта тела не установлена.
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Planet' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/layers/{id}/{frame}/{version}/{z}/{x}/{y}:
+    get:
+      tags: [planets]
+      operationId: planetLayerTile
+      summary: Картинка слоя
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - { name: id, in: path, required: true, description: id слоя, schema: { type: string } }
+        - { name: frame, in: path, required: true, schema: { $ref: '#/components/schemas/Frame' } }
+        - $ref: '#/components/parameters/Version'
+        - $ref: '#/components/parameters/Z'
+        - $ref: '#/components/parameters/X'
+        - $ref: '#/components/parameters/Y'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Картинка WebP, PNG, JPEG или AVIF
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        '204':
+          description: Здесь пусто
+        '304':
+          description: Не изменился
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/values:
+    post:
+      tags: [planets]
+      operationId: planetValues
+      summary: Числа слоёв в точках
+      description: >-
+        Значение между отсчётами интерполируется, у слоя с классами берётся ближайшее. null — в этом месте данных нет.
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanetValuesRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              example: {"values": {"lro-diviner-tmax": [387.2, null]}}
+              schema: { $ref: '#/components/schemas/PlanetValues' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/measure:
+    post:
+      tags: [planets]
+      operationId: planetMeasure
+      summary: Длина, площадь, профиль, кратер
+      description: >-
+        Стороны — дуги больших кругов на сфере тела. Кратер — центр и точка на валу; глубина посчитана по высотам, method говорит как.
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanetMeasureRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              example: {"diameter_m": 85290, "rim_m": 1310, "floor_m": -3040, "depth_m": 4350, "uncertainty_m": 520, "resolution_m": 592, "method": {"en": "The rim is the median of the highest points."}}
+              schema: { $ref: '#/components/schemas/PlanetMeasure' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/objects/{id}:
+    get:
+      tags: [planets]
+      operationId: planetObject
+      summary: Карточка объекта
+      description: >-
+        Каждый факт — с источником и достоверностью; чего нет в данных, того нет в ответе.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - { name: id, in: path, required: true, description: 'id объекта, как у поиска', schema: { type: string } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanetObject' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/photos/{name}:
+    get:
+      tags: [planets]
+      operationId: planetPhoto
+      summary: Снимок объекта
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - { name: name, in: path, required: true, description: file из карточки, schema: { type: string } }
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Картинка WebP, PNG, JPEG или AVIF
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        '304':
+          description: Не изменился
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/missions:
+    get:
+      tags: [planets]
+      operationId: planetMissions
+      summary: Посадки и маршруты луноходов
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Готово
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true, description: 'missions.json набора, docs/MOON.md' }
+        '304':
+          description: Не изменился
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/ephemeris:
+    get:
+      tags: [planets]
+      operationId: planetEphemeris
+      summary: Положение Солнца и Земли, орбиты аппаратов
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Готово
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true, description: 'ephemeris.json набора, docs/MOON.md' }
+        '304':
+          description: Не изменился
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
         '429': { $ref: '#/components/responses/E429' }
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
@@ -4392,6 +4660,8 @@ components:
       scheme: bearer
   parameters:
     Dataset: { name: dataset, in: path, required: true, schema: { type: string }, example: kazakhstan }
+    BodyId: { name: body, in: path, required: true, description: Небесное тело., schema: { type: string }, example: moon }
+    FrameQuery: { name: frame, in: query, description: Рамка карты другого тела., schema: { $ref: '#/components/schemas/Frame' } }
     Version: { name: version, in: path, required: true, schema: { type: string }, example: '261221' }
     Z: { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 24 } }
     X: { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
@@ -4588,8 +4858,13 @@ components:
         terrain:
           type: [object, 'null']
           required: [max_zoom, bbox]
-          properties: { max_zoom: { type: integer, maximum: 13 }, bbox: { $ref: '#/components/schemas/Box' } }
+          properties:
+            max_zoom: { type: integer, maximum: 13 }
+            bbox: { $ref: '#/components/schemas/Box' }
+            frames: { type: array, description: Рамки с высотами; только у других тел., items: { $ref: '#/components/schemas/Frame' } }
         profiles: { type: array, items: { $ref: '#/components/schemas/Profile' } }
+        body: { type: string, description: 'Небесное тело; поля нет — Земля.', example: moon }
+        frames: { type: array, description: Рамки с тайлами; только у других тел., items: { $ref: '#/components/schemas/Frame' } }
         composite: { type: boolean, description: 'Составной набор world: основа мира и все установленные страны. Поля нет — обычный набор.' }
         frame:
           type: array
@@ -4598,6 +4873,96 @@ components:
           maxItems: 4
           items: { type: number }
           example: [176.8, -21.1, 181.9, -12.3]
+    Frame:
+      type: string
+      enum: [main, north, south]
+      description: main — обычная карта до 85°; north и south — карта, повёрнутая так, что полюс лежит в точке 0, 0.
+    Planet:
+      type: object
+      required: [body, dataset, layers, missions, ephemeris]
+      properties:
+        body:
+          type: object
+          required: [id, radius, crs]
+          properties:
+            id: { type: string }
+            radius: { type: number, description: 'Метры; от этой сферы и высоты.' }
+            crs: { type: string }
+          example: { id: moon, radius: 1737400, crs: 'IAU_2015:30100' }
+        dataset: { $ref: '#/components/schemas/Dataset' }
+        layers: { type: array, description: 'layers.json набора, docs/MOON.md.', items: { type: object, required: [id, frames, source], additionalProperties: true } }
+        missions: { type: boolean }
+        ephemeris:
+          type: [object, 'null']
+          description: Срок таблиц неба.
+          required: [from, to]
+          properties: { from: { type: [string, number] }, to: { type: [string, number] } }
+    PlanetValuesRequest:
+      type: object
+      required: [points, layers]
+      additionalProperties: false
+      properties:
+        points: { type: array, minItems: 1, maxItems: 512, items: { $ref: '#/components/schemas/LngLat' } }
+        layers: { type: array, minItems: 1, maxItems: 16, items: { type: string } }
+    PlanetValues:
+      type: object
+      required: [values]
+      properties:
+        values: { type: object, additionalProperties: { type: array, items: { type: [number, 'null'] } } }
+    PlanetMeasureRequest:
+      type: object
+      required: [kind, points]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [line, area, profile, crater] }
+        points: { type: array, minItems: 2, maxItems: 1000, description: 'У area — от 3, у crater — ровно 2.', items: { $ref: '#/components/schemas/LngLat' } }
+    PlanetMeasure:
+      type: object
+      description: Поля — по kind запроса.
+      properties:
+        length_m: { type: number }
+        area_m2: { type: number }
+        perimeter_m: { type: number }
+        profile:
+          type: object
+          required: [distance, height, ascent, descent, min, max]
+          properties:
+            distance: { type: array, items: { type: number } }
+            height: { type: array, items: { type: [number, 'null'] } }
+            ascent: { type: [integer, 'null'] }
+            descent: { type: [integer, 'null'] }
+            min: { type: [integer, 'null'] }
+            max: { type: [integer, 'null'] }
+        diameter_m: { type: number }
+        rim_m: { type: [number, 'null'] }
+        floor_m: { type: [number, 'null'] }
+        depth_m: { type: [number, 'null'] }
+        uncertainty_m: { type: [number, 'null'], description: Неровность вала и дна и шаг сетки высот. }
+        resolution_m: { type: [number, 'null'], description: Наибольшее расстояние между отсчётами высот. }
+        method: { $ref: '#/components/schemas/Texts' }
+    PlanetObject:
+      type: object
+      required: [id, names, facts, photos, missions]
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        class: { type: string }
+        names: { $ref: '#/components/schemas/Texts' }
+        position: { $ref: '#/components/schemas/LngLat' }
+        bbox: { $ref: '#/components/schemas/Box' }
+        facts:
+          type: object
+          additionalProperties:
+            type: object
+            required: [value, source, confidence]
+            additionalProperties: true
+            properties:
+              value: {}
+              unit: { type: [string, 'null'] }
+              source: {}
+              confidence: { type: string, enum: [measured, derived, catalogue] }
+        photos: { type: array, items: { type: object, additionalProperties: true } }
+        missions: { type: array, items: {} }
     World:
       type: object
       required: [id, version, base, members, apart, missing]
@@ -5879,6 +6244,7 @@ components:
               version: { type: string }
               names: { type: object, additionalProperties: { type: string } }
               current: { type: boolean }
+              body: { type: string, description: 'Небесное тело; поля нет — Земля.' }
               bytes: { type: integer }
               created: { type: string }
               files: { type: array, items: { $ref: '#/components/schemas/FileSize' } }
@@ -5904,6 +6270,7 @@ components:
         names: { type: object, additionalProperties: { type: string } }
         created: { type: string }
         bytes: { type: integer }
+        body: { type: string, description: 'Небесное тело; поля нет — Земля.' }
         unpacked: { type: integer, description: Размер набора после установки. }
         files: { type: array, items: { $ref: '#/components/schemas/FileSize' } }
         sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }

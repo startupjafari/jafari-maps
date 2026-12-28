@@ -3,7 +3,8 @@
 use crate::App;
 use crate::api::{
     account, analytics, answer, around, assistant, catalog, data_center, fields, geo, ground, hub,
-    know, manage, personal, reach, sites, sources, statistics, system, updates, voice, world,
+    know, manage, personal, planets, reach, sites, sources, statistics, system, updates, voice,
+    world,
 };
 use crate::api::{arrivals, briefs, channels, desk, duty, embed, events, live, tracks};
 use crate::auth::{Access, guard};
@@ -46,6 +47,8 @@ const LISTEN: &str = "/api/v1/voice/listen";
 
 /// Up to 1000 points.
 const POINTS: &str = "/api/v1/tracks/points";
+
+const PLANET: &str = "/api/v1/planets/{body}";
 
 const COMMAND: &str = "/api/v1/assistant/commands/{id}";
 
@@ -222,6 +225,49 @@ fn main_routes() -> Vec<Route> {
         ),
         route(POST, "/api/v1/elevation", heights, geo::elevation),
         route(POST, "/api/v1/ground", heights, ground::ground),
+        route(GET, PLANET, map(None, false), planets::planet),
+        route(
+            GET,
+            "/api/v1/planets/{body}/layers/{id}/{frame}/{version}/{z}/{x}/{y}",
+            tiles,
+            planets::layer_tile,
+        ),
+        route(
+            POST,
+            "/api/v1/planets/{body}/values",
+            heights,
+            planets::values,
+        ),
+        route(
+            POST,
+            "/api/v1/planets/{body}/measure",
+            heights,
+            planets::measure,
+        ),
+        route(
+            GET,
+            "/api/v1/planets/{body}/objects/{id}",
+            card,
+            planets::object,
+        ),
+        route(
+            GET,
+            "/api/v1/planets/{body}/photos/{name}",
+            tiles,
+            planets::photo,
+        ),
+        route(
+            GET,
+            "/api/v1/planets/{body}/missions",
+            tiles,
+            planets::missions,
+        ),
+        route(
+            GET,
+            "/api/v1/planets/{body}/ephemeris",
+            tiles,
+            planets::ephemeris,
+        ),
         route(GET, "/api/v1/search", search, geo::search),
         route(GET, "/api/v1/reverse", search, geo::reverse),
         route(GET, "/api/v1/features/{dataset}/{id}", card, geo::feature),

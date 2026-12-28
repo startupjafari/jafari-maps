@@ -1,6 +1,6 @@
 //! Datasets, tiles, feature cards, search and routes.
 
-use super::world;
+use super::{planets, world};
 use crate::App;
 use crate::auth::{Ip, Principal};
 use crate::data::{Dataset, DatasetInfo, TileSet};
@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use bytes::Bytes;
 use geobuild::territory::WORLD;
-use geocore::{Coord, TileId};
+use geocore::{Coord, Frame, TileId};
 use geosearch::{Hit, SearchQuery};
 use routing::{Cancel, Lang, Matrix, MatrixRequest, Route, RouteError, RouteRequest, Waypoint};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ pub async fn datasets(State(app): State<Arc<App>>) -> Response {
     let mut list: Vec<DatasetInfo> = all.iter().map(|d| d.info()).collect();
     // Last: older clients take the first one.
     list.extend(world.as_ref().map(|w| w.info()));
+    let planets = app.catalog.planets();
+    list.extend(planets.iter().map(|d| d.info()));
     Json(list).into_response()
 }
 
@@ -53,17 +55,48 @@ type TilePath = (String, String, u8, u32, u32);
 /// Tiles, their zooms and content type.
 type Served<'a> = (&'a Arc<TileSet>, RangeInclusive<u8>, &'static str);
 
+#[derive(Deserialize)]
+pub struct FrameQuery {
+    /// How the map of another body is turned: `main`, `north`, `south`.
+    frame: Option<String>,
+}
+
+pub fn bad_frame() -> ApiError {
+    ApiError::bad_request("frame must be main, north or south")
+}
+
+pub fn no_such_tile() -> ApiError {
+    ApiError::bad_request("there is no tile with this address")
+}
+
+impl FrameQuery {
+    fn get(&self) -> ApiResult<Frame> {
+        let named = self.frame.as_deref().map(Frame::by_id);
+        named.unwrap_or(Some(Frame::Main)).ok_or_else(bad_frame)
+    }
+}
+
+/// The set of a polar frame; the main one is asked for elsewhere.
+fn polar<T>(sets: &[(Frame, T)], frame: Frame) -> Option<&T> {
+    sets.iter().find(|s| s.0 == frame).map(|s| &s.1)
+}
+
 pub async fn tile(
     State(app): State<Arc<App>>,
     Path(path): Path<TilePath>,
+    Query(q): Query<FrameQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    if path.0 == WORLD {
+    let frame = q.get()?;
+    if path.0 == WORLD && frame == Frame::Main {
         return world_tile(&app, path, &headers, Kind::Map).await;
     }
     serve_tile(&app, path, &headers, "tiles.jgf", |d| {
         let m = &d.manifest;
-        let tiles = d.tiles.as_ref()?;
+        let tiles = match frame {
+            Frame::Main => d.tiles.as_ref()?,
+            f => polar(&d.planet.as_ref()?.tiles, f)?,
+        };
         Some((tiles, m.min_zoom..=m.max_zoom, "application/x-jafari-tile"))
     })
     .await
@@ -72,20 +105,25 @@ pub async fn tile(
 pub async fn terrain_tile(
     State(app): State<Arc<App>>,
     Path(path): Path<TilePath>,
+    Query(q): Query<FrameQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    if path.0 == WORLD {
+    let frame = q.get()?;
+    if path.0 == WORLD && frame == Frame::Main {
         return world_tile(&app, path, &headers, Kind::Terrain).await;
     }
     serve_tile(&app, path, &headers, "terrain.jgf", |d| {
-        let t = d.terrain.as_ref()?;
+        let t = match frame {
+            Frame::Main => d.terrain.as_ref()?,
+            f => polar(&d.planet.as_ref()?.terrain, f)?,
+        };
         let zooms = 0..=t.info.max_zoom;
         Some((&t.tiles, zooms, "application/x-jafari-terrain"))
     })
     .await
 }
 
-fn unknown_version() -> ApiError {
+pub fn unknown_version() -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "unknown_version",
@@ -105,8 +143,7 @@ async fn world_tile(
     if !today && !World::is_version(&version) {
         return Err(unknown_version());
     }
-    let tile = TileId::new(z, x, y)
-        .ok_or_else(|| ApiError::bad_request("there is no tile with this address"))?;
+    let tile = TileId::new(z, x, y).ok_or_else(no_such_tile)?;
     let deepest = match kind {
         Kind::Map => Some(world.max_zoom()),
         Kind::Terrain => world.terrain().map(|t| t.max_zoom),
@@ -165,7 +202,7 @@ async fn world_tile(
     Ok(r)
 }
 
-fn answer(
+pub fn answer(
     app: &App,
     headers: &HeaderMap,
     etag: &str,
@@ -222,15 +259,14 @@ async fn serve_tile(
     (id, version, z, x, y): TilePath,
     headers: &HeaderMap,
     file: &str,
-    pick: fn(&Dataset) -> Option<Served>,
+    pick: impl Fn(&Dataset) -> Option<Served>,
 ) -> ApiResult<Response> {
     let d = app
         .catalog
         .version(&id, &version)
         .ok_or_else(unknown_dataset)?
         .map_err(|()| unknown_version())?;
-    let tile = TileId::new(z, x, y)
-        .ok_or_else(|| ApiError::bad_request("there is no tile with this address"))?;
+    let tile = TileId::new(z, x, y).ok_or_else(no_such_tile)?;
     let (tiles, _, content_type) = pick(&d)
         .filter(|(_, zooms, _)| zooms.contains(&z))
         .ok_or_else(ApiError::not_found)?;
@@ -241,7 +277,7 @@ async fn serve_tile(
     } else {
         read(app, &d, tiles, tile, file).await?
     };
-    if bytes.is_none() && file == "tiles.jgf" {
+    if bytes.is_none() && file == "tiles.jgf" && d.on_earth() {
         // Damage above is told to who asks for that tile.
         if let Ok(Some(b)) = crate::world::tiles::missing(&d, tile) {
             etag = format!("\"{}\"", &blake3::hash(&b).to_hex()[..32]);
@@ -340,6 +376,9 @@ pub fn card(d: &Dataset, id: geocore::FeatureId, lang: &str) -> ApiResult<Option
             .find(&set.file, id)
             .map_err(|e| corrupted(d, name, e))?;
         if let Some(mut card) = features::card(&found, lang) {
+            if !d.on_earth() {
+                card.measure(d.manifest.body(), &found);
+            }
             if let Some(index) = &d.search
                 && let Some(line) = index
                     .address(&card.located(), lang)
@@ -422,6 +461,19 @@ pub struct SearchParams {
     dataset: Option<String>,
 }
 
+/// The index measures on the Earth: on another body the distances are others.
+fn measured(d: &Dataset, near: Option<Coord>, hits: &mut [Hit]) {
+    if d.on_earth() {
+        return;
+    }
+    let Some(at) = near else { return };
+    let body = d.manifest.body();
+    for h in hits.iter_mut().filter(|h| h.distance.is_some()) {
+        let to = (h.position[0], h.position[1]);
+        h.distance = Some(body.distance((at.lon_deg(), at.lat_deg()), to));
+    }
+}
+
 /// Overlapping extracts contain the same objects: the better hit stays.
 fn merge(mut hits: Vec<Hit>, limit: usize) -> Vec<Hit> {
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -476,11 +528,11 @@ pub async fn search(
                 let mut hits = Vec::new();
                 for d in group {
                     let Some(index) = &d.search else { continue };
-                    hits.extend(
-                        index
-                            .search(&query)
-                            .map_err(|e| corrupted(d, "search.jgf", e))?,
-                    );
+                    let mut found = index
+                        .search(&query)
+                        .map_err(|e| corrupted(d, "search.jgf", e))?;
+                    measured(d, near, &mut found);
+                    hits.extend(found);
                 }
                 if !hits.is_empty() {
                     return Ok(Json(merge(hits, limit).into()));
@@ -580,9 +632,10 @@ pub async fn reverse(
                 let mut best: Option<geosearch::Hit> = None;
                 for d in &list {
                     let Some(index) = &d.search else { continue };
-                    let hit = index
+                    let mut hit = index
                         .nearest_settlement(at, &lang)
                         .map_err(|e| corrupted(d, "search.jgf", e))?;
+                    measured(d, Some(at), hit.as_mut_slice());
                     if let Some(h) = hit
                         && best.as_ref().is_none_or(|b| h.distance < b.distance)
                     {
@@ -594,9 +647,10 @@ pub async fn reverse(
             }
             for d in &list {
                 let Some(index) = &d.search else { continue };
-                let hits = index
+                let mut hits = index
                     .reverse(at, &lang, limit)
                     .map_err(|e| corrupted(d, "search.jgf", e))?;
+                measured(d, Some(at), &mut hits);
                 if !hits.is_empty() {
                     return Ok(Json(hits.into()));
                 }
@@ -655,6 +709,10 @@ pub async fn elevation(
             let mut heights = vec![None; r.points.len()];
             // The most specific dataset first, the others fill the gaps.
             for d in &list {
+                if !d.on_earth() {
+                    heights = planets::heights(&shared, d, &r.points)?;
+                    continue;
+                }
                 let Some(t) = &d.terrain else { continue };
                 let mut sampler = Sampler::new(t, &shared.heights);
                 for (h, p) in heights.iter_mut().zip(&r.points) {

@@ -159,7 +159,13 @@ impl App {
         }
         let base = self.catalog.world().map(|w| w.base.clone());
         let mut here: BTreeMap<String, Arc<Dataset>> = BTreeMap::new();
-        for d in self.catalog.all().into_iter().chain(base) {
+        for d in self
+            .catalog
+            .all()
+            .into_iter()
+            .chain(self.catalog.planets())
+            .chain(base)
+        {
             here.insert(d.manifest.id.clone(), d);
         }
         let ids: BTreeSet<&str> = (offered.keys().copied())

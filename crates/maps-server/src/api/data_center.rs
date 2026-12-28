@@ -348,11 +348,16 @@ pub async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
                     .files()
                     .map(|(name, bytes)| json!({ "name": name, "bytes": bytes }))
                     .collect();
-                json!({
+                let body = m.body();
+                let mut v = json!({
                     "id": m.id, "version": m.version, "names": m.names, "current": current,
                     "bytes": m.files().map(|(_, b)| b).sum::<u64>(), "created": m.created,
                     "files": files, "sources": m.sources,
-                })
+                });
+                if body != &geocore::body::EARTH {
+                    v["body"] = body.id.into();
+                }
+                v
             })
             .collect();
         let used: u64 = datasets.iter().filter_map(|d| d["bytes"].as_u64()).sum();
