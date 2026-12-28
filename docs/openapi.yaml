@@ -4901,6 +4901,11 @@ components:
             max_zoom: { type: integer, maximum: 13 }
             bbox: { $ref: '#/components/schemas/Box' }
             frames: { type: array, description: Рамки с высотами; только у других тел., items: { $ref: '#/components/schemas/Frame' } }
+            max_zooms:
+              type: object
+              description: Наибольший масштаб высот каждой рамки; только у других тел.
+              required: [main]
+              properties: { main: { type: integer }, north: { type: integer }, south: { type: integer } }
         profiles: { type: array, items: { $ref: '#/components/schemas/Profile' } }
         body: { type: string, description: 'Небесное тело; поля нет — Земля.', example: moon }
         frames: { type: array, description: Рамки с тайлами; только у других тел., items: { $ref: '#/components/schemas/Frame' } }
