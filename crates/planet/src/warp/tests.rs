@@ -165,3 +165,26 @@ fn polar_frames_have_the_pole_and_an_overview() {
         );
     }
 }
+
+#[test]
+fn tiles_out_of_reach_are_empty() {
+    for south in [false, true] {
+        let (n, metres) = (80, 5000.0);
+        let grid = Grid::polar(south, n, n, metres, MOON.radius);
+        let cap = Raster::from_memory(grid, n, n, &vec![1.0; n * n]).unwrap();
+        let edge = cap.grid.reach(n, n).unwrap();
+        let s = Sources::new(vec![Part::polar(cap, edge)], &MOON, false).unwrap();
+        for frame in Frame::ALL {
+            let mut w = s.warper(frame);
+            let mut skipped = 0;
+            for t in tiles(frame, 5) {
+                if !s.reach(frame, t) {
+                    skipped += 1;
+                    let v = w.tile(t, Layout::Corners).unwrap();
+                    assert!(v.iter().all(|v| v.is_nan()), "{frame:?} {t:?}");
+                }
+            }
+            assert!(frame != Frame::Main || skipped > 800, "{skipped}");
+        }
+    }
+}

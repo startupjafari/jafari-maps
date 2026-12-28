@@ -144,6 +144,28 @@ impl Sources {
         (whole / (finest * 1.1)).log2().ceil().clamp(0.0, 22.0) as u8
     }
 
+    /// `false`: nothing of the sources is in this tile. Maps of a pole alone
+    /// leave most of the deep tiles empty.
+    pub fn reach(&self, frame: Frame, t: TileId) -> bool {
+        self.parts.iter().any(|p| {
+            let r = &p.raster;
+            let Some((south, edge)) = r.grid.edge(r.width, r.height) else {
+                return true;
+            };
+            let up = match (frame, south) {
+                (Frame::Main, _) => {
+                    let n = 2f64.powi(t.z.into());
+                    let lat = |y: u32| unproject(0.0, f64::from(y) / n).1;
+                    if south { -lat(t.y + 1) } else { lat(t.y) }
+                }
+                (Frame::North, false) | (Frame::South, true) => nearest_to_pole(t),
+                _ => return true,
+            };
+            // Half a degree for the samples around the edge.
+            up >= edge - 0.5
+        })
+    }
+
     pub fn warper(&self, frame: Frame) -> Warper<'_> {
         Warper {
             sources: self,
@@ -286,13 +308,18 @@ pub fn is_built(frame: Frame, t: TileId) -> bool {
     if frame == Frame::Main || t.z <= OVERVIEW {
         return true;
     }
+    nearest_to_pole(t) >= POLAR_FROM
+}
+
+/// Latitude in a polar frame of the point of a tile that is nearest to its
+/// pole, which is at 0, 0 there.
+fn nearest_to_pole(t: TileId) -> f64 {
     let n = 2f64.powi(t.z.into());
     let (w, north) = unproject(f64::from(t.x) / n, f64::from(t.y) / n);
     let (e, south) = unproject(f64::from(t.x + 1) / n, f64::from(t.y + 1) / n);
-    // The point of the tile that is nearest to the pole, at 0, 0.
     let nearest = |a: f64, b: f64| 0f64.clamp(a.min(b), a.max(b)).to_radians();
     let (lon, lat) = (nearest(w, e), nearest(south, north));
-    lat.cos() * lon.cos() >= POLAR_FROM.to_radians().sin()
+    (lat.cos() * lon.cos()).asin().to_degrees()
 }
 
 /// All tiles of a zoom that a frame has, in the order of the file.

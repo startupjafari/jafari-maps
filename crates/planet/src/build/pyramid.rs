@@ -118,6 +118,9 @@ pub fn grow(
                 .map_init(
                     || sources.warper(frame),
                     |warper, t| {
+                        if !sources.reach(frame, *t) {
+                            return Ok((t.key(), None));
+                        }
                         let v = if z == max_zoom {
                             warper.tile(*t, content.layout())?
                         } else {

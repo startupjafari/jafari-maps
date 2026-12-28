@@ -160,6 +160,26 @@ impl Grid {
         Some(90.0 - 2.0 * (near / (2.0 * radius)).atan().to_degrees())
     }
 
+    /// Of a map with a pole: whether it is the southern one, and the latitude,
+    /// by its absolute value, of its furthest corner.
+    pub fn edge(&self, width: usize, height: usize) -> Option<(bool, f64)> {
+        let Self::Stereographic {
+            south,
+            at,
+            step,
+            radius,
+            ..
+        } = *self
+        else {
+            return None;
+        };
+        let end = |at: f64, step: f64, n: usize| (at + step * (n as f64 - 1.0)).abs();
+        let x = at.0.abs().max(end(at.0, step.0, width));
+        let y = at.1.abs().max(end(at.1, step.1, height));
+        let far = 2.0 * (x.hypot(y) / (2.0 * radius)).atan().to_degrees();
+        Some((south, 90.0 - far))
+    }
+
     /// Metres between samples along a meridian; for a stereographic map at the
     /// pole.
     pub fn spacing(&self, radius: f64) -> f64 {
