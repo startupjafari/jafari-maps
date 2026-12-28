@@ -247,7 +247,8 @@ impl Map {
                 min,
                 max,
             } = h;
-            let ((lng, lat), (w, n), (e, s)) = (at.to_lnglat(), min.to_lnglat(), max.to_lnglat());
+            let (lng, lat) = self.engine.lnglat(*at);
+            let [w, s, e, n] = self.engine.bounds(*min, *max);
             // Lines are followed over the 180th meridian: back into the world.
             let turn = |v: f64| ((v + 180.0) / 360.0).floor() * 360.0;
             let (lng, shift) = (lng - turn(lng), turn(w));

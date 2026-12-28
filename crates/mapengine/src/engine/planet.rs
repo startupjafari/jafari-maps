@@ -234,6 +234,56 @@ impl Engine {
         }
     }
 
+    /// A line or a ring of places with true coordinates, in one piece: where the
+    /// world ends it goes on beside it.
+    pub fn path(&self, places: impl IntoIterator<Item = (f64, f64)>) -> Vec<World> {
+        let mut out: Vec<World> = Vec::new();
+        for (lng, lat) in places {
+            let mut w = self.at(lng, lat);
+            if let (Some(_), Some(last)) = (&self.planet, out.last()) {
+                w.x -= (w.x - last.x).round();
+            }
+            out.push(w);
+        }
+        out
+    }
+
+    /// West, south, east, north of a rectangle of the map. In a polar frame its
+    /// sides are no meridians: the box around it, all longitudes at a pole.
+    pub fn bounds(&self, min: World, max: World) -> [f64; 4] {
+        let frame = self.body_frame();
+        if frame == Frame::Main {
+            let ((w, n), (e, s)) = (self.lnglat(min), self.lnglat(max));
+            return [w, s, e, n];
+        }
+        let middle = World {
+            x: (min.x + max.x) / 2.0,
+            y: (min.y + max.y) / 2.0,
+        };
+        let (lng, lat) = self.lnglat(middle);
+        let mut b = [lng, lat, lng, lat];
+        for i in 0..=8 {
+            let k = f64::from(i) / 8.0;
+            let (x, y) = (min.x + (max.x - min.x) * k, min.y + (max.y - min.y) * k);
+            for (x, y) in [(x, min.y), (x, max.y), (min.x, y), (max.x, y)] {
+                let (l, p) = self.lnglat(World { x, y });
+                let l = lng + crate::camera::turn(lng, l);
+                b = [b[0].min(l), b[1].min(p), b[2].max(l), b[3].max(p)];
+            }
+        }
+        // The pole is where the frame has 0, 0.
+        let pole = self.at(0.0, if frame == Frame::North { 90.0 } else { -90.0 });
+        let held = min.y <= pole.y && pole.y <= max.y && {
+            let x = pole.x + (min.x - pole.x).ceil();
+            x <= max.x
+        };
+        match (held, frame) {
+            (true, Frame::North) => [-180.0, b[1], 180.0, 90.0],
+            (true, _) => [-180.0, -90.0, 180.0, b[3]],
+            _ => b,
+        }
+    }
+
     pub fn camera_at(&self, p: Place) -> Camera {
         match &self.planet {
             None => p.camera(Frame::Main, false),

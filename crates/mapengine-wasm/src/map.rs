@@ -1,4 +1,5 @@
 mod flyers;
+mod planet;
 mod scene;
 mod shadow;
 mod sky;
@@ -6,8 +7,8 @@ mod thematic;
 
 use super::error;
 use geocore::schema::CLASSES;
-use geocore::{Class, FeatureId, SourceKind, TileId};
-use mapengine::camera::{Camera, Padding, Projection, Viewport, World};
+use geocore::{Class, FeatureId, Frame, SourceKind, TileId};
+use mapengine::camera::{Padding, Place, Projection, Viewport, World};
 use mapengine::cluster::Clustering;
 use mapengine::cover::Coverage;
 use mapengine::engine::Engine;
@@ -70,9 +71,13 @@ const PATIENCE: f64 = 3000.0;
 
 /// Kinds of tiles are told apart by multiples of this in their zoom.
 const KIND: u32 = 32;
+/// Above the kind stands the frame of another body: 1 north, 2 south.
+const FRAME: u32 = 4 * KIND;
 
-fn tile(z: u32, x: u32, y: u32) -> Option<(u32, TileId)> {
-    Some((z / KIND, TileId::new((z % KIND) as u8, x, y)?))
+fn tile(z: u32, x: u32, y: u32) -> Option<(Frame, u32, TileId)> {
+    let frame = *Frame::ALL.get((z / FRAME) as usize)?;
+    let id = TileId::new((z % KIND) as u8, x, y)?;
+    Some((frame, z % FRAME / KIND, id))
 }
 
 fn id_text(id: FeatureId) -> String {
@@ -258,16 +263,16 @@ impl Map {
 
     /// lng, lat, zoom, bearing, pitch.
     pub fn camera(&self) -> Vec<f64> {
-        numbers(self.engine.camera())
+        numbers(self.engine.place())
     }
 
     /// The camera at the end of a running animation.
     pub fn target(&self) -> Vec<f64> {
-        numbers(self.engine.target())
+        numbers(self.engine.target_place())
     }
 
     pub fn jump(&mut self, lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64) {
-        self.engine.jump(camera(lng, lat, zoom, bearing, pitch));
+        self.engine.jump_to(place(lng, lat, zoom, bearing, pitch));
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -282,11 +287,12 @@ impl Map {
         ms: f64,
     ) {
         self.engine
-            .ease(camera(lng, lat, zoom, bearing, pitch), now, ms);
+            .ease_to(place(lng, lat, zoom, bearing, pitch), now, ms);
     }
 
     pub fn fly(&mut self, lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64, now: f64) {
-        self.engine.fly(camera(lng, lat, zoom, bearing, pitch), now);
+        self.engine
+            .fly_to(place(lng, lat, zoom, bearing, pitch), now);
     }
 
     pub fn stop(&mut self) {
@@ -327,12 +333,8 @@ impl Map {
             bottom,
             left,
         };
-        numbers(self.engine.view().fit(
-            World::from_lnglat(w, n),
-            World::from_lnglat(e, s),
-            extra,
-            max_zoom,
-        ))
+        let to = self.engine.fit_box([w, s, e, n], extra, max_zoom);
+        numbers(self.engine.place_of(to))
     }
 
     pub fn set_padding(&mut self, top: f64, right: f64, bottom: f64, left: f64) {
@@ -348,12 +350,12 @@ impl Map {
     pub fn project(&self, lng: f64, lat: f64) -> Vec<f64> {
         self.engine
             .view()
-            .project_any(World::from_lnglat(lng, lat))
+            .project_any(self.engine.at(lng, lat))
             .to_vec()
     }
 
     pub fn unproject(&self, x: f64, y: f64) -> Vec<f64> {
-        let (lng, lat) = self.engine.world_at([x, y]).to_lnglat();
+        let (lng, lat) = self.engine.lnglat(self.engine.world_at([x, y]));
         vec![(lng + 180.0).rem_euclid(360.0) - 180.0, lat]
     }
 
@@ -362,26 +364,10 @@ impl Map {
     /// z, x, y of the tiles to load, the most important first. The zoom also
     /// tells the kind of the tile: plus 32 terrain, plus 64 contour lines. The
     /// coarse tiles that no view needs yet come last, but the one of the whole
-    /// world first of all.
-    pub fn wanted(&self) -> Vec<u32> {
-        let lists = [
-            self.engine.wanted(),
-            self.engine.terrain_wanted(),
-            self.engine.contours_wanted(),
-        ];
-        let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
-        let ahead = |kind: u32, list: Vec<TileId>| list.into_iter().map(move |t| (kind, t));
-        let ahead = ahead(0, self.engine.ahead()).chain(ahead(1, self.engine.terrain_ahead()));
-        let (first, last): (Vec<_>, Vec<_>) = ahead.partition(|(_, t)| t.z == 0);
-        // In turns, so that no kind waits for all tiles of another one.
-        let seen = (0..longest).flat_map(|i| {
-            (0u32..)
-                .zip(lists)
-                .filter_map(move |(k, l)| Some((k, *l.get(i)?)))
-        });
-        (first.into_iter().chain(seen).chain(last))
-            .flat_map(|(kind, t)| [kind * KIND + u32::from(t.z), t.x, t.y])
-            .collect()
+    /// world first of all. Plus 128 north, plus 256 south: tiles of the polar
+    /// frames of another body.
+    pub fn wanted(&mut self) -> Vec<u32> {
+        self.in_frames(wanted_here)
     }
 
     pub fn tile_ready(
@@ -392,32 +378,36 @@ impl Map {
         prepared: &[u8],
         blob: Vec<u8>,
     ) -> Result<(), JsError> {
-        let (kind, id) = tile(z, x, y).ok_or_else(|| error("no such tile"))?;
+        let (frame, kind, id) = tile(z, x, y).ok_or_else(|| error("no such tile"))?;
         if kind == 1 {
             let t = Terrain::from_bytes(prepared).map_err(error)?;
-            self.engine.terrain_ready(id, Some(t));
+            self.engine.within(frame, |e| e.terrain_ready(id, Some(t)));
             return Ok(());
         }
         let p = Prepared::from_bytes(prepared).map_err(error)?;
-        match kind {
-            0 => self.engine.tile_ready(id, p, blob),
-            _ => self.engine.contours_ready(id, Some(p)),
-        }
+        self.engine.within(frame, |e| match kind {
+            0 => e.tile_ready(id, p, blob),
+            _ => e.contours_ready(id, Some(p)),
+        });
         Ok(())
     }
 
     pub fn tile_empty(&mut self, z: u32, x: u32, y: u32) {
-        match tile(z, x, y) {
-            Some((0, id)) => self.engine.tile_empty(id),
-            Some((1, id)) => self.engine.terrain_ready(id, None),
-            Some((_, id)) => self.engine.contours_ready(id, None),
-            None => {}
-        }
+        let Some((frame, kind, id)) = tile(z, x, y) else {
+            return;
+        };
+        self.engine.within(frame, |e| match kind {
+            0 => e.tile_empty(id),
+            1 => e.terrain_ready(id, None),
+            _ => e.contours_ready(id, None),
+        });
     }
 
     pub fn tile_broken(&mut self, z: u32, x: u32, y: u32) {
         match tile(z, x, y) {
-            Some((0, id)) => self.engine.tile_broken(id),
+            Some((frame, 0, id)) => {
+                self.engine.within(frame, |e| e.tile_broken(id));
+            }
             _ => self.tile_empty(z, x, y),
         }
     }
@@ -442,9 +432,7 @@ impl Map {
 
     /// Metres above the sea; NaN when no loaded tile knows.
     pub fn elevation(&self, lng: f64, lat: f64) -> f64 {
-        self.engine
-            .elevation(World::from_lnglat(lng, lat))
-            .unwrap_or(f64::NAN)
+        self.engine.elevation_at(lng, lat).unwrap_or(f64::NAN)
     }
 
     pub fn set_budget(&mut self, bytes: f64) {
@@ -558,13 +546,12 @@ impl Map {
             if head.iter().any(|v| !v.is_finite()) {
                 return Err(error("a coordinate is not a number"));
             }
-            list.push(
-                head.as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| World::from_lnglat(c[0], c[1]))
-                    .collect(),
-            );
+            let places = head.as_chunks::<2>().0.iter();
+            list.push(if kind > 1 {
+                places.map(|c| self.engine.at(c[0], c[1])).collect()
+            } else {
+                self.engine.path(places.map(|c| (c[0], c[1])))
+            });
         }
         let overlay = Overlay {
             kind: match kind {
@@ -682,21 +669,25 @@ impl Map {
     }
 
     pub fn remove_picture(&mut self, id: &str) {
-        self.engine.set_picture(id, None, false);
+        self.engine.set_planet_layer(id, None, false);
     }
 
     pub fn expire_picture(&mut self, id: &str) {
-        self.engine.expire_picture(id);
+        for f in self.engine.frames().collect::<Vec<_>>() {
+            self.engine.within(f, |e| e.expire_picture(id));
+        }
     }
 
     /// z, x, y of the tiles to load, the most important first; see
     /// [`Map::wanted`] for those that no view needs yet.
-    pub fn picture_wanted(&self, id: &str) -> Vec<u32> {
-        let (first, last): (Vec<&TileId>, Vec<&TileId>) =
-            (self.engine.picture_ahead(id).iter()).partition(|t| t.z == 0);
-        let seen = self.engine.picture_wanted(id).iter();
-        let list = first.into_iter().chain(seen).chain(last);
-        list.flat_map(|t| [u32::from(t.z), t.x, t.y]).collect()
+    pub fn picture_wanted(&mut self, id: &str) -> Vec<u32> {
+        self.in_frames(|e| {
+            let (first, last): (Vec<&TileId>, Vec<&TileId>) =
+                (e.picture_ahead(id).iter()).partition(|t| t.z == 0);
+            let seen = e.picture_wanted(id).iter();
+            let list = first.into_iter().chain(seen).chain(last);
+            list.flat_map(|t| [u32::from(t.z), t.x, t.y]).collect()
+        })
     }
 
     /// `rgba` is a square, straight alpha; empty: nothing here.
@@ -708,9 +699,12 @@ impl Map {
         y: u32,
         rgba: Vec<u8>,
     ) -> Result<(), JsError> {
-        let (_, tile) = tile(z, x, y).ok_or_else(|| error("no such tile"))?;
+        let (frame, _, tile) = tile(z, x, y).ok_or_else(|| error("no such tile"))?;
         let rgba = (!rgba.is_empty()).then_some(rgba);
-        if self.engine.picture_ready(id, tile, rgba) {
+        let good = self
+            .engine
+            .within(frame, |e| e.picture_ready(id, tile, rgba));
+        if good != Some(false) {
             Ok(())
         } else {
             Err(error("a picture is not a square of up to 1024 pixels"))
@@ -785,8 +779,8 @@ impl Map {
     pub fn query_overlays(&self, x: f64, y: f64, radius: f64) -> js_sys::Array {
         let out = js_sys::Array::new();
         for t in self.engine.overlays_at([x, y], radius) {
-            let ((lng, lat), (w, n), (e, s)) =
-                (t.at.to_lnglat(), t.min.to_lnglat(), t.max.to_lnglat());
+            let (lng, lat) = self.engine.lnglat(t.at);
+            let [w, s, e, n] = self.engine.bounds(t.min, t.max);
             out.push(&t.overlay.into());
             for v in [
                 f64::from(t.kind as u8),
@@ -813,7 +807,7 @@ impl Map {
         for p in self.engine.query([x, y], radius) {
             let info = CLASSES.iter().find(|c| c.class == p.class);
             let layer = info.map_or(String::new(), |i| format!("{:?}", i.layer).to_lowercase());
-            let (lng, lat) = p.world.to_lnglat();
+            let (lng, lat) = self.engine.lnglat(p.world);
             out.push(&id_text(p.id).into());
             out.push(&info.map_or("", |i| i.name).into());
             out.push(&p.name.into());
@@ -843,6 +837,24 @@ impl Drop for Map {
     }
 }
 
+/// The list of [`Map::wanted`] for the frame on the screen.
+fn wanted_here(e: &mut Engine) -> Vec<u32> {
+    let lists = [e.wanted(), e.terrain_wanted(), e.contours_wanted()];
+    let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
+    let ahead = |kind: u32, list: Vec<TileId>| list.into_iter().map(move |t| (kind, t));
+    let ahead = ahead(0, e.ahead()).chain(ahead(1, e.terrain_ahead()));
+    let (first, last): (Vec<_>, Vec<_>) = ahead.partition(|(_, t)| t.z == 0);
+    // In turns, so that no kind waits for all tiles of another one.
+    let seen = (0..longest).flat_map(|i| {
+        (0u32..)
+            .zip(lists)
+            .filter_map(move |(k, l)| Some((k, *l.get(i)?)))
+    });
+    (first.into_iter().chain(seen).chain(last))
+        .flat_map(|(kind, t)| [kind * KIND + u32::from(t.z), t.x, t.y])
+        .collect()
+}
+
 fn named(group: &str) -> Result<Group, JsError> {
     Ok(match group {
         "poi" => Group::Poi,
@@ -854,20 +866,20 @@ fn named(group: &str) -> Result<Group, JsError> {
     })
 }
 
-fn camera(lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64) -> Camera {
-    Camera {
-        center: World::from_lnglat(lng, lat),
+fn place(lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64) -> Place {
+    Place {
+        lng,
+        lat,
         zoom,
         bearing,
         pitch,
     }
 }
 
-fn numbers(c: Camera) -> Vec<f64> {
-    let (lng, lat) = c.center.to_lnglat();
+fn numbers(c: Place) -> Vec<f64> {
     vec![
-        (lng + 180.0).rem_euclid(360.0) - 180.0,
-        lat,
+        (c.lng + 180.0).rem_euclid(360.0) - 180.0,
+        c.lat,
         c.zoom,
         c.bearing,
         c.pitch,
